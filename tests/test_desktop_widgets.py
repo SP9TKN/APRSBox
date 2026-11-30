@@ -684,7 +684,15 @@ def test_elevation_tiles_are_coloured_by_height_and_kept_for_good(qapp, tmp_path
 
     monkeypatch.setattr(tiles, "tile_cache_root", lambda: tmp_path)
     downloads: list[str] = []
-    monkeypatch.setattr(tiles, "_download", lambda url: downloads.append(url) or (terrarium if "terrarium" in url else shade))
+
+    def download(url: str) -> bytes:
+        # Only this map's tiles: the maps of earlier tests (the analyzer's, the report's - kept for the whole run) may
+        # still fetch theirs through the same patched function when all the tests run in one process.
+        if "elevation-tiles-prod" in url or "World_Hillshade" in url:
+            downloads.append(url)
+        return terrarium if "terrarium" in url else shade
+
+    monkeypatch.setattr(tiles, "_download", download)
     source = tiles.TileSource(source_id=6, name="Wysokości (AWS)", max_zoom=15,
                               url_template="https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png")
     assert tiles.is_elevation_source(source)
