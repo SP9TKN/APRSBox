@@ -60,6 +60,16 @@ z fikcyjnymi znakami (<code>scripts/desktop_screenshots.py</code>).</sub></p>
   ramek, tym grubsze, im więcej ramek w okresie (1–96 h). Warstwy do włączania: ramki stacji do odbiorników (nasz
   i strona odbioru innej stacji), iGate'y, które wysłały je do APRS-IS, czyje ramki powtarza, a na karcie własnej
   stacji cała sieć słyszana przez RF. Pomysł za mapą analizy bramki SP9DLM.
+- **Dziennik APRS** — codzienny raport (o 21:00) i podsumowanie miesiąca sieci APRS na Śląsku, po polsku, z
+  własnego odbioru, APRS-IS i stacji pogodowych: ruch w systemach (2 m, LoRa, internet), najbardziej zapracowane
+  iGate'y i digipeatery, rekordy, pogoda z ostrzeżeniami IMGW z eteru i śniegiem, akumulatory oceniane według
+  typoszeregu, anomalie (teleporty, uszkodzone ramki, źle zapisane współrzędne, bramki wypuszczające internet na
+  radio), sprzęt i wiadomości. Osobne okno z wykresami, ikona książki w panelu bocznym, która świeci, dopóki raport
+  nie zostanie przeczytany. Wbudowane zasady prywatności (bez godzin i miejsc działań innych stacji), znaki do
+  ukrycia w `data/dziennik/pomijane-znaki.txt`. Lokalny model zwrotów — bez usług AI, nic nie wychodzi z komputera.
+- **Analizator ruchu: raport PDF i lepsze mapy** — „Generuj PDF” (podsumowanie, mapa, tabela tras, wszystkie
+  ramki z okresu); mapa dopasowuje się do ruchu stacji, kółko myszy przewija stronę, a mapę przybliża tylko przez
+  5 s po kliknięciu, domyślnie ciemna mapa z przełącznikiem źródła map.
 - **Integracja z Windows** — ikona na pasku zadań i w zasobniku to symbol APRS Twojej stacji, start zminimalizowany,
   autostart bez uprawnień administratora, dźwięk przy oknach EMERGENCY / alarmów, rzadsze odświeżanie, gdy nikt nie
   używa komputera.

@@ -889,3 +889,225 @@ def test_route_map_panel_draws_layers_that_can_be_switched(qapp) -> None:
     panel._open({"display_callsign": "SR9XSR"})  # double click on a station
     assert opened == ["SR9XSR"]
     assert edge_width(0) < edge_width(10) < edge_width(10_000) == 7.0
+
+
+def _route_map_with_far_network() -> dict:
+    nodes = {call: {"call": call, "lat": lat, "lon": lon, "station": None}
+             for call, lat, lon in (("SP9TKN", 50.09, 19.68), ("SP9ABC", 50.10, 19.50), ("SP9XYZ", 50.20, 19.60),
+                                    ("SQ5FAR", 52.20, 21.00))}
+    edge = {"uncertain": False, "direct": False, "bands": {}, "last": 0}
+    edges = [
+        {**edge, "layer": "network", "a": "SQ5FAR", "b": "SP9TKN", "n": 500, "direct": True},
+        {**edge, "layer": "own", "a": "SP9ABC", "b": "SP9TKN", "n": 5, "direct": True},
+        {**edge, "layer": "digi", "a": "SP9XYZ", "b": "SP9ABC", "n": 2},
+    ]
+    return {"focus": "SP9ABC", "own": "SP9TKN", "receivers": ["SP9TKN"], "nodes": nodes, "edges": edges, "missing": [],
+            "layers": {"network": 1, "digi": 1, "aprsis": 0, "own": 1}}
+
+
+def _on_screen(view, point) -> tuple[float, float]:
+    """Where ``point`` (lat, lon) is on ``view`` (pixels from its top left corner)."""
+    from app.desktop import geo
+
+    cx, cy = geo.project(view.center_lat, view.center_lon, view.zoom)
+    px, py = geo.project(point[0], point[1], view.zoom)
+    return px - cx + view.width() / 2, py - cy + view.height() / 2
+
+
+def test_keep_point_in_view_moves_the_view_only_as_far_as_needed() -> None:
+    from app.desktop import geo
+    from app.desktop.widgets.route_map import keep_point_in_view
+
+    center, zoom, width, height = (50.0, 20.0), 10, 800, 600
+    margins = (60.0, 50.0, 150.0, 50.0)  # more room on the right: the callsign label
+
+    def screen(middle, point, size=(width, height)):
+        cx, cy = geo.project(middle[0], middle[1], zoom)
+        px, py = geo.project(point[0], point[1], zoom)
+        return px - cx + size[0] / 2, py - cy + size[1] / 2
+
+    assert keep_point_in_view(center, zoom, width, height, (50.05, 20.1), margins) == center  # already on it
+    west = (50.0, 18.5)
+    moved = keep_point_in_view(center, zoom, width, height, west, margins)
+    assert abs(screen(moved, west)[0] - 60.0) < 1e-6 and abs(moved[0] - 50.0) < 1e-9  # to the margin, no farther
+    east = (50.0, 21.5)
+    assert abs(screen(keep_point_in_view(center, zoom, width, height, east, margins), east)[0] - (width - 150.0)) < 1e-6
+    north, south = (51.0, 20.0), (49.0, 20.0)
+    assert abs(screen(keep_point_in_view(center, zoom, width, height, north, margins), north)[1] - 50.0) < 1e-6
+    assert abs(screen(keep_point_in_view(center, zoom, width, height, south, margins), south)[1] - (height - 50.0)) < 1e-6
+    narrow = keep_point_in_view(center, zoom, 100, height, west, margins)  # narrower than its margins: the middle
+    assert abs(screen(narrow, west, (100, height))[0] - 50.0) < 1e-6
+
+
+def _pump(qapp, seconds: float) -> None:
+    import time as time_module
+
+    deadline = time_module.monotonic() + seconds
+    while time_module.monotonic() < deadline:
+        qapp.processEvents()
+        time_module.sleep(0.01)
+
+
+def test_route_map_first_view_shows_the_station_traffic_on_a_long_page(qapp) -> None:
+    from PySide6.QtWidgets import QLabel, QScrollArea, QVBoxLayout, QWidget
+
+    from app.desktop.widgets.route_map import RouteMapPanel
+
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    body = QWidget()
+    layout = QVBoxLayout(body)
+    filler = QLabel("station page")
+    filler.setMinimumHeight(900)
+    layout.addWidget(filler)
+    scroll.setWidget(body)
+    scroll.resize(1000, 800)
+    scroll.show()
+    _pump(qapp, 0.2)
+    panel = RouteMapPanel(_route_map_with_far_network())
+    layout.addWidget(panel)  # like the analyzer: added to a page that is already shown and long
+    _pump(qapp, 0.6)
+    view = panel.view
+    # The station's own traffic (its frames, whose frames it repeats), not the far network and not the whole of Poland.
+    assert view.zoom >= 10, view.zoom
+    left, top, right, bottom = panel.focus_margins(view)
+    x, y = _on_screen(view, panel.focus_position())  # SP9ABC, the analysed station, is on the map with its label
+    assert left - 0.5 <= x <= view.width() - right + 0.5 and top - 0.5 <= y <= view.height() - bottom + 0.5, (x, y)
+    assert view.height() == round(view.width() * 4 / 5)
+    view.user_moved = True  # once the user has moved the map, a new size no longer refits it
+    zoom = view.zoom
+    view.set_view(51.0, 20.0, 7)
+    scroll.resize(1100, 800)
+    _pump(qapp, 0.3)
+    assert (view.zoom, round(view.center_lat, 1)) == (7, 51.0)
+    scroll.close()
+
+
+def test_route_map_wheel_scrolls_the_page_until_the_map_is_clicked(qapp) -> None:
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from app.desktop.widgets.route_map import RouteMapPanel
+
+    panel = RouteMapPanel(_route_map_with_far_network())
+    panel.resize(900, 1000)
+    panel.show()
+    _pump(qapp, 0.3)
+    view = panel.view
+
+    def wheel() -> bool:
+        point = QPointF(view.width() / 2, view.height() / 2)
+        event = QWheelEvent(point, QPointF(view.mapToGlobal(point.toPoint())), QPoint(0, 0), QPoint(0, 120),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        QApplication.sendEvent(view, event)
+        return event.isAccepted()
+
+    zoom = view.zoom
+    assert wheel() is False and view.zoom == zoom  # not taken: Qt hands it to the page, which scrolls
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(8, view.height() - 8))
+    assert view.wheel_armed()
+    assert wheel() is True and view.zoom == zoom + 1  # within 5 s of the click the wheel zooms the map
+    view.wheel_until -= 5.5  # 5 s later
+    zoom = view.zoom
+    assert wheel() is False and view.zoom == zoom
+    panel.close()
+
+
+class _UiValues:
+    """The page context's ui_value / set_ui_value, in memory."""
+
+    def __init__(self) -> None:
+        self.values: dict = {}
+
+    def ui_value(self, key, default=None):
+        return self.values.get(key, default)
+
+    def set_ui_value(self, key, value) -> None:
+        self.values[key] = value
+
+
+def _dark_source() -> int:
+    from app.services.map_service import save_map_source
+
+    return save_map_source({"name": "CARTO ciemna", "url_template": "https://{s}.basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}.png",
+                            "attribution": "CARTO", "min_zoom": 0, "max_zoom": 20, "subdomains": "a,b,c,d", "enabled": True,
+                            "is_default": False})
+
+
+def test_analyzer_map_starts_on_the_black_map_and_switches_on_its_own(qapp) -> None:
+    # The user, 2026-11-25: a map list in the analyzer, the black map by default; the main map keeps its source.
+    from app.db import execute
+    from app.desktop.tiles import dark_map_source_id, named_tile_manager, shared_tile_manager
+    from app.desktop.widgets.route_map import SOURCE_SETTING_KEY, RouteMapPanel
+
+    dark = _dark_source()
+    try:
+        assert dark_map_source_id() == dark
+        main_source = shared_tile_manager().source.source_id
+        context = _UiValues()
+        panel = RouteMapPanel(_route_map_with_far_network(), context=context)
+        assert panel.view.tiles is named_tile_manager("analyzer")
+        assert panel.view.tiles.source.source_id == dark and panel.source_combo.currentData() == dark
+        other = next(panel.source_combo.itemData(index) for index in range(panel.source_combo.count())
+                     if panel.source_combo.itemData(index) != dark)
+        panel.source_combo.setCurrentIndex(panel.source_combo.findData(other))
+        assert panel.view.tiles.source.source_id == other and context.values[SOURCE_SETTING_KEY] == other
+        assert shared_tile_manager().source.source_id == main_source  # the main map did not switch
+        again = RouteMapPanel(_route_map_with_far_network(), context=context)  # the choice is remembered
+        assert again.source_combo.currentData() == other
+        for item in (panel, again):
+            item.deleteLater()
+    finally:
+        named_tile_manager("analyzer").set_preferred_source(None)
+        named_tile_manager("report").set_preferred_source(None)
+        execute("DELETE FROM map_sources WHERE id = ?", (dark,))
+
+
+def test_analyzer_map_first_view_is_one_step_closer_and_the_pdf_map_is_black(qapp) -> None:
+    from app.db import execute
+    from app.desktop.tiles import named_tile_manager
+    from app.desktop.widgets.map_view import MapView
+    from app.desktop.widgets.route_map import FIT_ZOOM_IN, RouteMapPanel
+
+    panel = RouteMapPanel(_route_map_with_far_network(), context=_UiValues())
+    panel.view.setFixedSize(800, 640)
+    panel._fit()
+    fitted = MapView(tile_manager=panel.view.tiles, show_zoom_control=False)
+    fitted.resize(800, 640)
+    focus = panel.focus_position()
+    fitted.fit_points(panel.fit_points(), padding=48, max_zoom=13)  # the station's traffic, as before the centring
+    assert FIT_ZOOM_IN == 1 and panel.view.zoom == min(panel.view.max_zoom, fitted.zoom + 1)
+    # One step closer SP9ABC (at the south-west corner of its traffic) would be off the map: the view moved just
+    # enough to keep it on, with its label, at the margins - not centred on it.
+    left, top, right, bottom = panel.focus_margins(panel.view)
+    fitted.set_view(fitted.center_lat, fitted.center_lon, panel.view.zoom)
+    x, y = _on_screen(fitted, focus)
+    assert x < left and y > fitted.height() - bottom  # off the map without the move
+    x, y = _on_screen(panel.view, focus)
+    assert abs(x - left) < 0.5 and abs(y - (panel.view.height() - bottom)) < 0.5, (x, y)
+    assert right > left  # the label's side keeps more room
+    assert panel.report_view() is None  # no black map enabled: the PDF takes the shown map
+    dark = _dark_source()
+    try:
+        report = panel.report_view()
+        assert report is not None and report.tiles is named_tile_manager("report")
+        assert report.tiles.source.source_id == dark  # always the black map, whatever the analyzer shows
+        assert (report.size(), report.zoom) == (panel.view.size(), panel.view.zoom)
+        assert (report.center_lat, report.center_lon) == (panel.view.center_lat, panel.view.center_lon)  # the shown view
+        assert len(report.markers) == len(panel.view.markers)
+        report.deleteLater()
+        panel.view.user_moved = True
+        panel.view.set_view(51.0, 20.0, panel.view.zoom)  # the user moved the map away: free on the screen ...
+        report = panel.report_view()
+        assert (panel.view.center_lat, panel.view.center_lon) == (51.0, 20.0)
+        assert report.zoom == panel.view.zoom
+        x, y = _on_screen(report, focus)  # ... and the PDF still shows the station
+        assert left - 0.5 <= x <= report.width() - right + 0.5 and top - 0.5 <= y <= report.height() - bottom + 0.5, (x, y)
+        report.deleteLater()
+    finally:
+        named_tile_manager("report").set_preferred_source(None)
+        execute("DELETE FROM map_sources WHERE id = ?", (dark,))
+    for item in (panel, fitted):
+        item.deleteLater()

@@ -62,6 +62,17 @@ fictitious callsigns (<code>scripts/desktop_screenshots.py</code>).</sub></p>
   the frames' paths, as thick as the number of frames in the period (1–96 h). Switchable layers: the station's frames
   to the receivers (ours and a remote receive page), the iGates that put them into APRS-IS, whose frames it repeats,
   and — on the own station's card — the whole network we hear on RF. Idea after SP9DLM's gateway analysis map.
+- **APRS journal (Dziennik APRS)** — a daily report (at 21:00) and a monthly summary of the APRS network in Silesia,
+  written in Polish from the station's own reception, APRS-IS and the weather stations: traffic per system (2 m,
+  LoRa, internet), the busiest iGates and digipeaters, records, the weather with on-air IMGW warnings and snow,
+  batteries judged by their nominal series, anomalies (teleports, corrupted frames, badly written coordinates,
+  gateways putting internet traffic on the air), devices and messages. Its own window with charts, a book icon in
+  the side panel that lights up until the report is read. Privacy rules are built in (no times or places of other
+  stations' activity), callsigns can be hidden in `data/dziennik/pomijane-znaki.txt`. A local phrase model — no AI
+  service, nothing leaves the PC.
+- **Traffic analyzer: PDF report and better maps** — "Generate PDF" (summary, map, table of routes, every frame of
+  the period); the map fits the station's own traffic, the mouse wheel scrolls the page and zooms the map only for
+  5 s after a click, a dark map by default with a map source switch.
 - **Windows integration** — the taskbar / tray icon is your own APRS symbol, start minimised, autostart without admin
   rights, a sound for EMERGENCY / alert pop-ups, slower refreshes when nobody uses the PC.
 - **Digipeater** — frames with Polish letters and emoji are digipeated.

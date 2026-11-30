@@ -204,6 +204,10 @@ class TrafficPage(Page):
         header.addWidget(label(t("Traffic Log"), "h2"))
         header.addWidget(icon_button("palette-swatch-outline", t("Traffic colors"), self._show_legend, size=16))
         header.addStretch(1)
+        # Dziennik APRS (the user, 2026-11-25): left of the traffic logs.
+        header.addWidget(button(t("APRS journal"), variant="secondary", icon_name="book-open-page-variant-outline",
+                                on_click=self._show_journal,
+                                tooltip=t("Daily and monthly report of the APRS network in Silesia")))
         header.addWidget(button(t("Traffic logs"), variant="secondary", icon_name="file-document-multiple-outline",
                                 on_click=self._show_logs, tooltip=t("Log files per interface and export")))
         self.filter_buttons: dict[str, QPushButton] = {}
@@ -364,6 +368,11 @@ class TrafficPage(Page):
         dialog.exec()
         dialog.deleteLater()
         self.refresh()
+
+    def _show_journal(self) -> None:
+        from app.desktop.widgets.aprs_journal import open_journal
+
+        open_journal(self.window())  # not modal: stays open next to the station pages its callsigns open
 
     def _toggle_interface(self, key: str) -> None:
         if key in self.hidden_interfaces:

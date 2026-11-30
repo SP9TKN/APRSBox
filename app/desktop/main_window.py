@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from PySide6.QtCore import QModelIndex, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QModelIndex, QObject, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -168,9 +168,14 @@ class NavDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+JOURNAL_ICON = "book-open-page-variant-outline"  # as on the traffic monitor's "Dziennik APRS" button
+JOURNAL_NEW_DARK, JOURNAL_NEW_LIGHT = "#ffd21f", "#e0a800"  # yellow: a report not opened yet (dark / light theme)
+
+
 class Sidebar(QWidget):
     navigate = Signal(str)
     send_beacon_clicked = Signal()
+    journal_clicked = Signal()
     theme_toggle_clicked = Signal()
     logout_clicked = Signal()
     collapse_toggled = Signal(bool)
@@ -205,10 +210,14 @@ class Sidebar(QWidget):
         self.username.setObjectName("SidebarUsername")
         user_layout.addWidget(self.role_icon)
         user_layout.addWidget(self.username, 1)
+        # Dziennik APRS (the user, 2026-11-26): right of the callsign, left of "Send beacon"; the same book as the
+        # button of the traffic monitor, yellow while a written report has not been opened yet.
+        self.journal_new = False
+        self.journal_button = icon_button(JOURNAL_ICON, t("APRS journal"), self.journal_clicked.emit)
         self.beacon_button = icon_button("satellite-uplink", t("Send beacon"), self.send_beacon_clicked.emit)
         self.theme_button = icon_button("theme-light-dark", t("Switch theme"), self.theme_toggle_clicked.emit)
         self.logout_button = icon_button("logout-variant", t("Logout"), self.logout_clicked.emit)
-        for widget in (self.beacon_button, self.theme_button, self.logout_button):
+        for widget in (self.journal_button, self.beacon_button, self.theme_button, self.logout_button):
             user_layout.addWidget(widget)
         layout.addWidget(self.user_box)
 
@@ -294,9 +303,20 @@ class Sidebar(QWidget):
         self.theme_button.setToolTip(t("Switch to night mode") if is_light else t("Switch to day mode"))
         self.beacon_button.setIcon(icon("satellite-uplink", None, 18))
         self.logout_button.setIcon(icon("logout-variant", None, 18))
+        self._paint_journal_button()
         self.footer.setText(f"{t('Version')} {get_version()}\n{t('Copyright SQ9MDD')}")
         self._apply_collapsed()
         self._update_clock()
+
+    def set_journal_new(self, new: bool, tooltip: str) -> None:
+        self.journal_new = bool(new)
+        self.journal_button.setToolTip(tooltip)
+        self.journal_button.setAccessibleName(tooltip)
+        self._paint_journal_button()
+
+    def _paint_journal_button(self) -> None:
+        color = (JOURNAL_NEW_DARK if current_colors().is_dark else JOURNAL_NEW_LIGHT) if self.journal_new else None
+        self.journal_button.setIcon(icon(JOURNAL_ICON, color, 18))
 
     def _apply_collapsed(self) -> None:
         colors = current_colors()
@@ -368,6 +388,15 @@ class _UnavailablePage(Page):
         self.body.addStretch(1)
 
 
+class _JournalRelay(QObject):
+    """Passes "a journal report was written" from the journal's thread to the GUI thread (a queued signal)."""
+
+    written = Signal(str, str)
+
+    def relay(self, kind: str, key: str) -> None:
+        self.written.emit(kind, key)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, context: ctx.AppContext) -> None:
         super().__init__()
@@ -387,6 +416,7 @@ class MainWindow(QMainWindow):
         self.sidebar = Sidebar(context)
         self.sidebar.navigate.connect(lambda key: self.navigate(key))
         self.sidebar.send_beacon_clicked.connect(self._send_beacon)
+        self.sidebar.journal_clicked.connect(self._open_journal)
         self.sidebar.theme_toggle_clicked.connect(self._toggle_theme)
         self.sidebar.logout_clicked.connect(self._logout)
         root.addWidget(self.sidebar)
@@ -411,7 +441,10 @@ class MainWindow(QMainWindow):
         self._really_quit = False
 
         self.tray: QSystemTrayIcon | None = None
+        self._journal_message_at = -1e9  # when the last "report ready" tray message was shown (time.monotonic)
         self._setup_tray()
+        self._setup_journal_listener()
+        self._refresh_journal_badge()
 
         self._chrome_loader = SerialLoader(self._load_chrome_state, self._apply_chrome_state, self)
         self._chrome_timer = QTimer(self)
@@ -662,7 +695,89 @@ class MainWindow(QMainWindow):
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self._setup_tray_menu()
         self.tray.activated.connect(self._on_tray_activated)
+        self.tray.messageClicked.connect(self._on_tray_message_clicked)
         self.tray.show()
+
+    # -- Dziennik APRS ------------------------------------------------------------------
+    def _setup_journal_listener(self) -> None:
+        """A report written (the journal's thread) -> the GUI thread: the journal icon turns yellow and the tray shows
+        a message (the user, 2026-11-25 / 2026-11-26)."""
+        from app.services.aprs_journal import service as journal_service
+
+        self._journal_relay = _JournalRelay(self)
+        self._journal_relay.written.connect(self._on_journal_written)
+        journal_service.add_report_listener(self._journal_relay.relay)
+        self.destroyed.connect(lambda *_args: journal_service.remove_report_listener(self._journal_relay.relay))
+
+    def _open_journal(self) -> None:
+        from app.desktop.widgets.aprs_journal import open_journal
+
+        open_journal(self)
+
+    def _latest_journal_reports(self) -> tuple[str, str] | None:
+        """The newest daily report and monthly summary (period keys; "" when none) - None when unreadable."""
+        try:
+            from app.services.aprs_journal import service as journal_service
+
+            daily, monthly = journal_service.report_keys("daily"), journal_service.report_keys("monthly")
+        except Exception:  # noqa: BLE001 - the icon simply stays as it is
+            return None
+        return (daily[-1] if daily else ""), (monthly[-1] if monthly else "")
+
+    def journal_seen(self) -> None:
+        """The journal window was opened: its newest reports count as read, the icon goes back to its colour."""
+        latest = self._latest_journal_reports()
+        if latest is None:
+            return
+        daily, monthly = latest
+        if daily:
+            self.context.set_ui_value("journal/read_daily", daily)
+        if monthly:
+            self.context.set_ui_value("journal/read_monthly", monthly)
+        self._refresh_journal_badge()
+
+    def _refresh_journal_badge(self) -> None:
+        """Yellow while the newest report (or monthly summary) has not been opened; the tooltip says which one."""
+        from app.services.aprs_journal import periods
+
+        latest = self._latest_journal_reports()
+        if latest is None:
+            return
+        daily, monthly = latest
+        new_daily = bool(daily) and daily > str(self.context.ui_value("journal/read_daily", "") or "")
+        new_monthly = bool(monthly) and monthly > str(self.context.ui_value("journal/read_monthly", "") or "")
+        if new_monthly:
+            tooltip = tf("APRS journal – new monthly summary ({month})", month=periods.month_label(monthly))
+        elif new_daily:
+            tooltip = tf("APRS journal – new report for {day}", day=periods.date_of(daily).strftime("%d.%m"))
+        else:
+            tooltip = t("APRS journal")
+        self.sidebar.set_journal_new(new_daily or new_monthly, tooltip)
+
+    def _on_journal_written(self, kind: str, key: str) -> None:
+        import time
+
+        from app.services.aprs_journal import periods
+
+        self._refresh_journal_badge()
+        if self.tray is None:
+            return
+        if kind == "daily":
+            text = tf("The report for {day} is ready.", day=periods.date_of(key).strftime("%d.%m"))
+        else:
+            text = tf("The monthly summary ({month}) is ready.", month=periods.month_label(key))
+        self.tray.showMessage(t("APRS journal"), text + " " + t("Click to open it."),
+                              QSystemTrayIcon.MessageIcon.Information, 10000)
+        self._journal_message_at = time.monotonic()
+
+    def _on_tray_message_clicked(self) -> None:
+        import time
+
+        if time.monotonic() - self._journal_message_at < 60:  # our message, not another one shown later
+            self._journal_message_at = -1e9
+            from app.desktop.widgets.aprs_journal import open_journal
+
+            open_journal(self)
 
     def _setup_tray_menu(self) -> None:
         if self.tray is None:

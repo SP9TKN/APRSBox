@@ -743,6 +743,21 @@ class MapView(QWidget):
         height = label.height() / label.devicePixelRatio()
         return QPointF(point.x() + self._symbol_half_width(size) + 3, point.y() - height / 2)
 
+    def marker_reach(self, label: str = "") -> tuple[float, float, float, float]:
+        """How far a marker with ``label`` is drawn from its point: left, up, right, down (pixels).
+
+        The symbol and, when labels show, the callsign bubble to its right (as _label_origin and _label_pixmap draw
+        them)."""
+        size = self._icon_size()
+        half = size / 2
+        if not (self.labels_visible and label):
+            return half, half, half, half
+        metrics = QFontMetrics(self._label_font())
+        bubble_width = metrics.horizontalAdvance(label) + 12 + 1  # with its 1 px border
+        bubble_half_height = (metrics.height() + 5 + 1) / 2
+        vertical = max(half, bubble_half_height)
+        return half, vertical, self._symbol_half_width(size) + 3 + bubble_width, vertical
+
     def _label_pixmap(self, text: str, stale: bool, own: bool) -> QPixmap:
         colors = current_colors()
         key = (text, stale, own, colors.palette_name, colors.mode)

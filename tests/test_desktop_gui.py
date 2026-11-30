@@ -849,6 +849,103 @@ def test_traffic_logs_switch_per_interface_and_export(gui: Gui, monkeypatch: pyt
     assert interface_id not in enabled_interface_ids()
 
 
+def test_traffic_monitor_opens_the_aprs_journal(gui: Gui) -> None:
+    # The user, 2026-11-25: "Dziennik APRS" left of the traffic logs; the monthly summary under its own button.
+    from PySide6.QtWidgets import QPushButton
+
+    from app.desktop.widgets.aprs_journal import AprsJournalDialog
+
+    page = gui.open("traffic")
+    texts = [item.text() for item in page.findChildren(QPushButton)]
+    assert "Dziennik APRS" in texts and texts.index("Dziennik APRS") < texts.index("Logi ruchu")
+    dialog = AprsJournalDialog(page)
+    try:
+        assert dialog.daily_button.isChecked() and "Nie ma jeszcze raportu" in dialog.view.toPlainText()
+        dialog._preview()
+        for _ in range(100):
+            gui.pump(0.1)
+            if "Dziennik APRS · Śląsk" in dialog.view.toPlainText():
+                break
+        assert "Dziennik APRS · Śląsk" in dialog.view.toPlainText() and "podgląd" in dialog.view.toPlainText()
+        dialog.show_mode("monthly")
+        for _ in range(100):
+            gui.pump(0.1)
+            if "podsumowanie miesiąca" in dialog.view.toPlainText():
+                break
+        assert dialog.monthly_button.isChecked() and "podsumowanie miesiąca" in dialog.view.toPlainText()
+        # "Kopiuj": the report as text on the clipboard; callsigns open the station page; the status line.
+        from PySide6.QtCore import Qt, QUrl
+        from PySide6.QtGui import QGuiApplication
+
+        assert dialog.current_text.startswith("Dziennik APRS")
+        dialog._copy()
+        assert QGuiApplication.clipboard().text() == dialog.current_text
+        opened: list[str] = []
+        dialog.on_open_station = opened.append
+        dialog._on_anchor(QUrl("station:SP9ABC-7"))
+        assert opened == ["SP9ABC-7"] and dialog.collect_status.text()
+        from app.desktop.widgets.aprs_journal import chart_images
+
+        share = {"charts": [{"id": "share", "title": "x", "data": {"2m": 5, "lora": 3, "net": 9}}]}
+        images = chart_images(share, dialog.view)
+        assert list(images) == ["journal-chart:share"] and not images["journal-chart:share"].isNull()
+    finally:
+        dialog.deleteLater()
+    # One journal window at a time, not modal.
+    from app.desktop.widgets.aprs_journal import open_journal
+
+    first = open_journal(page.window())
+    try:
+        assert open_journal(page.window()) is first and not first.isModal()
+        # A window of its own (the user, 2026-11-25): no owner (own taskbar entry), minimise + maximise, and
+        # closing it never ends APRSBox; opening it again brings it back from the taskbar.
+        flags = first.windowFlags()
+        # Owned by a hidden window, not the main one (2026-11-26): the window watchdog takes the first visible
+        # window WITHOUT an owner for the main window - the journal must never be that one.
+        owner = first.parent()
+        assert owner is not None and owner is not page.window() and not owner.isVisible()
+        assert flags & Qt.WindowType.WindowMinimizeButtonHint
+        assert flags & Qt.WindowType.WindowMaximizeButtonHint and flags & Qt.WindowType.WindowCloseButtonHint
+        assert not first.testAttribute(Qt.WidgetAttribute.WA_QuitOnClose)
+        first.setWindowState(Qt.WindowState.WindowMinimized)
+        gui.pump(0.1)
+        assert open_journal(page.window()) is first and not first.windowState() & Qt.WindowState.WindowMinimized
+    finally:
+        first.close()
+        gui.pump(0.2)
+
+
+def test_journal_icon_in_the_header_lights_up_until_read(gui: Gui, monkeypatch) -> None:
+    """The user, 2026-11-26: the journal's book right of the callsign, left of "Send beacon"; yellow while a written
+    report has not been opened, its normal colour again once the journal is opened."""
+    from app.desktop import main_window as main_window_module
+    from app.services.aprs_journal import service as journal_service
+
+    window = gui.open("dashboard").window()
+    sidebar = window.sidebar
+    layout = sidebar.user_box.layout()
+    order = [layout.itemAt(index).widget() for index in range(layout.count())]
+    assert order.index(sidebar.username) < order.index(sidebar.journal_button) < order.index(sidebar.beacon_button)
+    keys = {"daily": ["2026-11-25", "2026-11-26"], "monthly": []}
+    monkeypatch.setattr(journal_service, "report_keys", lambda kind: list(keys[kind]))
+    window.context.set_ui_value("journal/read_daily", "2026-11-25")
+    window._journal_relay.relay("daily", "2026-11-26")  # the journal's thread: "a report was written"
+    gui.pump(0.3)
+    assert sidebar.journal_new and "26.11" in sidebar.journal_button.toolTip()
+    yellow = sidebar.journal_button.icon().pixmap(18, 18).toImage()
+    assert any(yellow.pixelColor(x, y).name() in (main_window_module.JOURNAL_NEW_DARK, main_window_module.JOURNAL_NEW_LIGHT)
+               for x in range(yellow.width()) for y in range(yellow.height()))
+    from app.desktop.widgets.aprs_journal import open_journal
+
+    dialog = open_journal(window)  # opening it = read
+    try:
+        assert not sidebar.journal_new and sidebar.journal_button.toolTip() == "Dziennik APRS"
+        assert window.context.ui_value("journal/read_daily") == "2026-11-26"
+    finally:
+        dialog.close()
+        gui.pump(0.2)
+
+
 def test_map_track_dots_carry_their_frames(gui: Gui) -> None:
     page = gui.open("map", seconds=1.0)
     points = [point for track in page.payload.get("mobile_tracks") or [] for point in track.get("points") or []]
@@ -1114,7 +1211,7 @@ def test_stations_search_narrows_the_table_by_callsign_on_enter(gui: Gui) -> Non
     assert page.table.visible_count() == everything
 
 
-def test_station_detail_traffic_analyzer_shows_its_tables_at_the_bottom(gui: Gui) -> None:
+def test_station_detail_traffic_analyzer_shows_its_tables_at_the_bottom(gui: Gui, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from app.desktop.i18n import t
     from app.desktop.widgets.common import Badge
     from app.desktop.widgets.table import DataTable
@@ -1129,6 +1226,19 @@ def test_station_detail_traffic_analyzer_shows_its_tables_at_the_bottom(gui: Gui
     assert card.findChildren(Badge)  # the conclusions
     bands = next(table for table in card.findChildren(DataTable) if table.model().rowCount() > 0)
     assert bands.model().rowCount() >= 1
+    # "Generate PDF": the whole analysis to the chosen file, then opened in the PDF viewer.
+    from app.desktop.widgets import traffic_analyzer
+
+    assert card.pdf_button.isEnabled()
+    target = tmp_path / "analysis.pdf"
+    opened: list[str] = []
+    monkeypatch.setattr(card, "_choose_pdf_path", lambda result: str(target))
+    monkeypatch.setattr(traffic_analyzer, "open_document", opened.append)
+    card.pdf_button.click()
+    assert not card.pdf_button.isEnabled()  # while the PDF is made
+    assert gui.wait_until(lambda: bool(opened), timeout=30)
+    assert opened == [str(target)] and target.read_bytes().startswith(b"%PDF")
+    assert str(target) in card.pdf_status.text() and card.pdf_button.isEnabled()
     card.period_buttons[96].click()  # another period: analysed again
     assert gui.wait_until(lambda: not card._running and "96 h" in card.status.text(), timeout=20)
     page.open_argument("SP9XWX-13")  # another station: the old analysis goes

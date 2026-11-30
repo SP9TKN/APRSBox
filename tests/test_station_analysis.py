@@ -169,3 +169,41 @@ def test_route_map_of_the_own_station_shows_the_whole_network() -> None:
     bands = next(edge["bands"] for edge in result["route_map"]["edges"] if edge["layer"] == "network" and edge["a"] == "SR9XSR")
     assert bands == {"APRS 2M": 3}
     assert not any(key[0] == "network" for key in _edges(other))  # only the own station gets the network
+
+
+def test_pdf_report_holds_the_analysis_the_map_and_every_frame_of_the_period(tmp_path) -> None:
+    import html
+
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtGui import QColor, QImage
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.instance() or QApplication([])
+    from app.desktop.analysis_report import default_file_name, report_frames, report_html, write_report
+    from app.desktop.i18n import t
+    from app.desktop.station_analysis import analyze_station
+
+    with station_data():
+        frame(30, "SP9ABC>APRS,WIDE2-2:!5006.00N/01830.00E-QTH <one>")
+        frame(29.9, "SP9ABC>APRS,SR9XSR*,WIDE2-1:!5006.00N/01830.00E-QTH <one>")
+        frame(10, "SP9XYZ>APRS,SP9ABC*,WIDE2-1:!5010.00N/01850.00E-x")
+        frame(5, "SP9OTH>APRS,WIDE1-1:!5010.00N/01850.00E-not about it")
+        result = analyze_station("SP9ABC", hours=1)
+        frames = report_frames(result)
+        text = report_html(result, frames, has_map=True, layers=["layer A"])
+        image = QImage(400, 320, QImage.Format.Format_RGB32)
+        image.fill(QColor("#336699"))
+        report = write_report(str(tmp_path / default_file_name(result)), result, image, layers=["layer A"])
+    assert [line for _ts, _interface, _direction, line in frames] == [
+        "SP9ABC>APRS,WIDE2-2:!5006.00N/01830.00E-QTH <one>",
+        "SP9ABC>APRS,SR9XSR*,WIDE2-1:!5006.00N/01830.00E-QTH <one>",
+        "SP9XYZ>APRS,SP9ABC*,WIDE2-1:!5010.00N/01850.00E-x",
+    ]  # every frame with the callsign, oldest first; not the other station's
+    for expected in (t("Conclusions"), t("Route map"), t("Route map arrows"), t("Who hears it on RF"), t("Messages")):
+        assert html.escape(expected) in text, expected
+    assert "QTH &lt;one&gt;" in text and "SP9XYZ&gt;APRS,SP9ABC*,WIDE2-1" in text  # the frames, escaped
+    assert '<img src="aprsbox-route-map.png"' in text
+    data = (tmp_path / default_file_name(result)).read_bytes()
+    assert data.startswith(b"%PDF") and b"/Image" in data  # the map picture is in the PDF
+    assert report["frames"] == 3 and report["pages"] >= 2 and report["path"].endswith(".pdf")
+    assert default_file_name(result).startswith(f"{t('Analysis')}-SP9ABC-1h-")

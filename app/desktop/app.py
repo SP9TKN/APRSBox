@@ -349,6 +349,10 @@ def main(argv: list[str] | None = None) -> int:
 
     remote_receiver = RemoteReceiverPoller()  # idle until a receive page is set in Settings
     remote_receiver.start()
+    from app.services.aprs_journal.service import JournalService
+
+    journal = JournalService()  # Dziennik APRS: counts the traffic every 5 min, writes the report at 21:00
+    journal.start()
     if not args.no_runtime:
         try:
             runtime.start()
@@ -380,6 +384,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         traffic_log_writer.stop()  # after the runtime: no frames arrive any more
         remote_receiver.stop()
+        journal.stop()
         set_active_runtime(None)
         from app.desktop.tasks import wait_for_idle
         from app.desktop.tiles import shutdown_shared_tile_manager

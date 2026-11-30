@@ -672,6 +672,57 @@ CREATE TABLE IF NOT EXISTS remote_heard (
     UNIQUE (receiver, channel, heard_at, call, via, wide)
 );
 
+-- The APRS journal (Dziennik APRS, 2026-11-25): per 19:00-19:00 period numbers that outlive the 6 h frame retention.
+CREATE TABLE IF NOT EXISTS journal_station_period (
+    period_key TEXT NOT NULL,
+    call TEXT NOT NULL,
+    frames INTEGER NOT NULL DEFAULT 0,
+    in_area INTEGER NOT NULL DEFAULT 0,
+    fixed INTEGER NOT NULL DEFAULT 0,
+    mobile INTEGER NOT NULL DEFAULT 0,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (period_key, call)
+);
+
+CREATE TABLE IF NOT EXISTS journal_link_period (
+    period_key TEXT NOT NULL,
+    hearer TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    call TEXT NOT NULL,
+    seen INTEGER NOT NULL DEFAULT 0,
+    direct INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (period_key, hearer, kind, call)
+);
+
+CREATE TABLE IF NOT EXISTS journal_period_meta (
+    period_key TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS journal_telemetry_def (
+    call TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS journal_reports (
+    kind TEXT NOT NULL,
+    period_key TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    stats_json TEXT NOT NULL,
+    text TEXT NOT NULL,
+    html TEXT NOT NULL,
+    PRIMARY KEY (kind, period_key)
+);
+
+CREATE TABLE IF NOT EXISTS journal_phrase_use (
+    phrase_id TEXT NOT NULL,
+    period_key TEXT NOT NULL,
+    PRIMARY KEY (phrase_id, period_key)
+);
+
 CREATE TABLE IF NOT EXISTS map_station_state (
     station_key TEXT PRIMARY KEY COLLATE NOCASE,
     snapshot_json TEXT,
@@ -1086,6 +1137,8 @@ CREATE INDEX IF NOT EXISTS idx_traffic_frames_created_id ON traffic_frames(creat
 CREATE INDEX IF NOT EXISTS idx_traffic_frames_format_created_at ON traffic_frames(format, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_rf_message_log_created_at ON rf_message_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_remote_heard_call ON remote_heard(call, heard_at);
+CREATE INDEX IF NOT EXISTS idx_journal_station_call ON journal_station_period(call, period_key);
+CREATE INDEX IF NOT EXISTS idx_journal_link_call ON journal_link_period(period_key, call);
 CREATE INDEX IF NOT EXISTS idx_map_station_state_revision ON map_station_state(revision);
 CREATE INDEX IF NOT EXISTS idx_map_station_state_last_heard ON map_station_state(is_deleted, last_heard_at DESC, station_key);
 CREATE INDEX IF NOT EXISTS idx_map_station_state_last_seen ON map_station_state(is_deleted, last_seen_any_at, station_key);

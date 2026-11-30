@@ -14,7 +14,7 @@ tokens are interpreted exactly like the web map's traffic scroller
 * otherwise only the starred tokens were used,
 * generic aliases (WIDEn-N, TRACEn-N, RELAY, SPn-N style region aliases, ...)
   are hops of an unknown digipeater unless they directly follow the callsign
-  the digipeater inserted (``SR9XSR*,WIDE1*`` is a single hop).
+  the digipeater inserted (``SR9SRC*,WIDE1*`` is a single hop).
 
 Hops whose station position is unknown are skipped; the segment that bridges
 them is flagged ``uncertain`` (drawn dashed).

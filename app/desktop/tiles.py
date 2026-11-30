@@ -152,6 +152,8 @@ def set_fast_map(enabled: bool) -> None:
     set_app_setting(FAST_MAP_SETTING_KEY, "1" if enabled else "0")
     if _SHARED is not None:
         _SHARED.set_fast(enabled)
+    for manager in _NAMED.values():
+        manager.set_fast(enabled)
 
 
 def set_tile_cache_limit_mb(value: int) -> None:
@@ -672,7 +674,37 @@ def shared_tile_manager() -> TileManager:
     return _SHARED
 
 
+# Maps with their own map source (the traffic analyzer, the PDF report). Kept for the whole run, like the shared
+# one: a map deleted with its page never takes its manager, and the tile downloads still running, with it.
+_NAMED: dict[str, TileManager] = {}
+
+
+def named_tile_manager(name: str) -> TileManager:
+    manager = _NAMED.get(name)
+    if manager is None:
+        manager = _NAMED[name] = TileManager()
+        manager.set_fast(fast_map_enabled())
+    return manager
+
+
+def dark_map_source_id() -> int | None:
+    """The black map (e.g. CARTO ciemna): the first enabled source with "dark" in its address or name."""
+    from app.services.map_service import list_map_sources
+
+    try:
+        sources = [source for source in list_map_sources() if source.get("enabled")]
+    except Exception:  # noqa: BLE001 - no database yet
+        return None
+    for source in sources:
+        text = f"{source.get('url_template') or ''} {source.get('name') or ''}".lower()
+        if "dark" in text or "ciemn" in text:
+            return int(source["id"])
+    return None
+
+
 def shutdown_shared_tile_manager(timeout_ms: int = 3000) -> None:
     """Stop pending tile downloads at exit (does not create the manager)."""
     if _SHARED is not None:
         _SHARED.shutdown(timeout_ms)
+    for manager in _NAMED.values():
+        manager.shutdown(timeout_ms)

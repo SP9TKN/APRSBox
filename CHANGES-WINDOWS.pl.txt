@@ -8,6 +8,431 @@ Wcześniejsze zmiany względem oryginału opisuje Lista-zmian.pdf.
 Najnowsze wpisy są na górze.
 
 
+2026-11-30 – Dziennik APRS: obserwowane stacje z pliku, powitanie o 21:00
+-------------------------------------------------------------------------
+
+Co jest nowe:
+  - Stacje solarne, które raport zawsze podaje w części o akumulatorach, są w pliku
+    data\dziennik\obserwowane-znaki.txt (jeden znak w linii, # zaczyna komentarz; plik tworzy
+    się sam, pusty). Wcześniej znak takiej stacji był wpisany w kodzie.
+  - Powitanie „Fajrant po dwudziestej pierwszej, czyli czas na dziennik.” zamiast „o
+    dziewiętnastej” (raport jest o 21:00).
+
+
+2026-11-29 (06:40) – Dziennik APRS: wszystkie ostrzeżenia z eteru, skoki wiatru
+-------------------------------------------------------------------------------
+
+Co jest nowe:
+  - W części pogodowej każde ostrzeżenie pogodowe usłyszane w eterze, nie tylko o śniegu, np.
+    „Ostrzeżenie w eterze: „IMGW st.1: Silny mroz do 30.11 08:00” – SP9DLK-13 przez SP9DLM-2,
+    9 razy” (do 3 różnych ostrzeżeń, każde w osobnej linii). Bez Tematu dnia. Dopisane też do
+    raportu z 28.11.
+  - Pojedynczy odczyt średniego wiatru od 20 m/s, gdy pomiar przed i po nim jest co najmniej 4 razy
+    słabszy, to błąd wiatromierza – nie liczy się ani wiatr, ani poryw z tego odczytu (SR9WXY na
+    Babiej Górze: 0 → 52 m/s, poryw 78 m/s → 0, chorągiewka stoi na północy). W raportach 27.11
+    i 28.11 nic to nie zmienia.
+
+
+2026-11-28 (22:19) – Dziennik APRS: śnieg w eterze, zamarznięte wiatromierze, „stała stacja” po symbolu
+-----------------------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Śnieg jako Temat dnia (przed wiatrem i mrozem), gdy w eterze było ostrzeżenie IMGW o śniegu
+    (biuletyny BLNxWX od SP9DLK-13, na LoRa przez SP9DLM-2) ORAZ przez co najmniej 6 godzin
+    ponad 60% stacji WX miało mróz przy wilgotności ponad 90% (czujniki stale na jednej
+    wilgotności się nie liczą). 27.11: 13 godzin, 99 nadań ostrzeżenia.
+  - „Termometry sieci” / pogoda: treść ostrzeżenia, kto nadał, przez którą bramkę, ile razy; bez
+    ostrzeżenia, ale przy takiej pogodzie – „Warunki na śnieg”; deszczomierze bez opadu (zwykły
+    deszczomierz śniegu nie liczy); wiatromierze na zerze w mrozie, które wcześniej mierzyły wiatr
+    (SR9NSK-5, SR9WXP); solary, które w dzień nie ładowały, choć wcześniej ładowały (porównanie
+    noc 0–7 / dzień 10–15 z poprzednimi dobami – historia zbiera się od teraz, ~3 doby).
+  - „Stała stacja w podróży” tylko dla symboli stacji stałej (dom, digi, iGate, WX, przemiennik,
+    antena). Trackery z symbolem samochodu już nie – ich ramki LoRa nie mają kursu i dekoder
+    uznawał je za stałe. Bez dopisku „symbol domku na kołach”.
+  - Raporty 27.11 i 28.11 poprawione z logów ruchu (temat dnia 27.11, linie śniegu, linia o
+    stałych stacjach usunięta – były tam same trackery).
+
+
+2026-11-28 (16:23) – Dziennik APRS: bramki z internetu na radio (IS→RF)
+-----------------------------------------------------------------------
+
+Co jest nowe:
+  - Dziennik wymienia każdą bramkę, której ramki z internetu słyszą nasze radia (2 m i LoRa),
+    także spoza Śląska. Jedna transmisja liczy się raz, kopie przez digi nie.
+  - „Korespondencja”: nowa linia „Bramki z internetu na RF (wiadomości i biuletyny): SP9DLM-2
+    (605 ramek), SP9DLM (60 ramek)…”. To ramki, nie różne wiadomości – ponowienia też się liczą
+    (27.11 jedna wiadomość do SR9NSK-5 poszła 77 razy, ostrzeżenia IMGW wiele razy).
+  - „Dziwne rzeczy na mapie”: „Bramkowanie z IS na RF nie tylko wiadomości” (pozycje, telemetria)
+    dla wszystkich słyszanych bramek, oraz nowa linia o bramkach, które wypuszczają ramki z
+    internetu BEZ nagłówka third-party (ścieżka „TCPIP*,ZNAK*”) – takie ramki udają stacje
+    słyszane na radiu. 26–27.11 robił tak SP9UOB-15 (czat HOTG/ANSRVR z całego świata, WTSAPP,
+    WXBOT, OTA).
+  - Ramki bez nagłówka liczą się tylko bramce: nadawca nie jest już stacją słyszaną na 2 m, a
+    bramka nie dostaje za nie digipeatingu (27.11 „SP9UOB-15 (digi): 67 stacji” – fałsz).
+  - Raport z 27.11 poprawiony z logów ruchu: Uszy sieci (bez SP9UOB-15, SR9NSK-2 40 stacji,
+    SQ9CH 42), Ruch w sieci (2 m: 14 142 ramki od 71 stacji, 37 digipeaterów), Poczta APRS 31
+    wiadomości od 4 nadawców, nowe linie o bramkach. Dzisiejsze liczniki bramek uzupełnione z
+    logów od 21:00 wczoraj. „Ogłoszenia i biuletyny: 110” były prawdziwe – bez zmian.
+
+
+2026-11-28 – Dziennik APRS: „bez właściwego znaku” bez usług internetowych i pojedynczych ramek
+-----------------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - „Nadaje bez właściwego znaku” i „Pozycja nie pasuje do odbioru” pomijają źródła, które
+    pochodzą z internetu APRS-IS – usługi takie jak ANSRVR (ogłoszenia), MAIL (skrzynka), OTA czy
+    REPEAT (wyszukiwarka przemienników); na radiu pojawiają się dlatego, że ich wiadomości
+    wypuszcza na RF któraś bramka, a nie dlatego, że same nadają. Sprostowanie do wpisu z 27.11:
+    REPEAT to właśnie taka usługa (z pozycją w USA), nie nadajnik ze Śląska.
+  - Obie linie wymagają co najmniej 3 odbiorów na radiu – jedna ramka to przekłamanie (27.11:
+    pojedyncza ramka z „WIDE1” jako nadawcą). Aliasy ścieżki (WIDE, TRACE, RELAY…) nigdy nie są
+    znakiem.
+  - Raport z 27.11 poprawiony: bez linii o WIDE1, „Nadaje bez właściwego znaku: FLOODO-7,
+    SPFD-7” (tracker i radio OpenGD77 na radiu bez poprawnego znaku).
+
+
+2026-11-27 – Dziennik APRS: DX bez fałszywych pozycji, nadawcy bez znaku
+------------------------------------------------------------------------
+
+Co jest nowe:
+  - Odbiór bezpośredni z odległości ponad 1500 km to zła pozycja, nie DX: nie trafia do „DX
+    doby”, rekordów ani podsumowania miesiąca, a w „Anomaliach” jest linia „Pozycja nie pasuje do
+    odbioru: ZNAK – słyszany bezpośrednio, a podaje pozycję N km dalej”. Powód: nadajnik REPEAT
+    ze Śląska (program APZ100, pozycja w USA) dał w raporcie 26.11 „DX 7465 km”.
+  - Nadawca bez właściwego znaku (REPEAT, NOCALL, N0CALL, nazwy telemetrii itp.; stacje pogodowe
+    CWOP jak dotąd) liczy się do sum, ale nie trafia do list, DX ani rekordów; gdy nadaje na
+    radiu, w „Anomaliach” jest linia „Nadaje bez właściwego znaku: …”.
+  - Raport z 26.11 poprawiony: „DX doby na 2 m: SR9KFZ usłyszany bez pośredników przez SR9NFB
+    z 184 km” (zamiast REPEAT 7465 km); zapisane liczby też, więc rekordy i podsumowanie
+    listopada nie porównują się z 7465 km.
+  - Nierealne porywy: poryw ponad 15 m/s i ponad 4 razy silniejszy od średniego wiatru tego
+    samego odczytu to błąd czujnika – nie trafia do „najmocniej wiało”, tematu dnia ani rekordów
+    (SR9WXZ 26.11: średnio 4–6 m/s, „porywy” 32, 21, 45 m/s). Prawdziwa wichura zostaje.
+  - Uszkodzona ramka z dalekiego miejsca i zaraz powrót do domu to uszkodzona kopia także wtedy,
+    gdy stacja nadaje rzadko (co 10 min powrót z 57 km „wygląda” na 340 km/h, poniżej progu
+    skoku); stacja stała zaczyna dobę od wczorajszego miejsca (SR9WXJ 26.11: „skok 57 km”).
+  - Raport z 26.11 poprawiony też w temacie dnia („Wieje! Poryw 16,5 m/s … u SQ9CIE-4” zamiast
+    „Wichura … 45,2 m/s u SR9WXZ”), w linii o porywie i bez fałszywego skoku SR9WXJ.
+
+
+2026-11-26 – Dziennik APRS: raport o 21:00, ikona w panelu, okno odporne na watchdog, nowe statystyki
+-----------------------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Doba trwa od 21:00 do 21:00, raport powstaje ok. 21:01 (gdy ruch się uspokoi). Doba
+    przejściowa 26.11 trwa raz 26 godzin: od 25.11 19:00 do 26.11 21:00. Wcześniejsze raporty
+    zostają z dobami 19:00–19:00.
+  - Ikona dziennika (książka, ta sama co na przycisku w monitorze ruchu) w panelu bocznym,
+    po prawej od znaku i po lewej od „Nadaj beacon”. Zapala się na żółto, gdy jest raport albo
+    podsumowanie miesiąca, którego jeszcze nie otwarto; kliknięcie otwiera dziennik, a po
+    otwarciu ikona wraca do zwykłego koloru. Dymek w zasobniku zostaje jak był.
+  - Okno dziennika ma niewidocznego właściciela: watchdog okien nie bierze go już za główne
+    okno APRSBox i nie rozciąga go do jego rozmiaru. Zmiana rozmiaru, minimalizacja,
+    maksymalizacja i własna pozycja na pasku zadań działają jak dotąd; minimalizacja
+    głównego okna nie chowa dziennika.
+  - Nowa statystyka: ten sam znak (bez SSID) w kilku systemach – 2 m, LoRa, internet – np.
+    „Ten sam znak w kilku systemach: 12 (2 m + LoRa: 7, …), np. SP9TKN (2 m, LoRa)”.
+  - Średnia temperatura doby (średnia ze średnich stacji pogodowych, bez termometrów w domu
+    i zepsutych czujników), a w podsumowaniu miesiąca średnia z dób.
+  - Linia o obserwowanej stacji solarnej w tym samym układzie co inne:
+    „SP9ABC-2: 3,78–3,81 V (ogniwo 3,7 V, solar – w normie)”.
+  - W linii o opadach zamiast „Najmokrzej u …” jest „Najwyższe opady: …”.
+  - Podtytuł doby przejściowej mówi, skąd 26 godzin: „(26 h – raport przesunięty na 21:00)”, a nie
+    „zmiana czasu”.
+  - Zły zapis współrzędnych (minuty 60 i więcej, np. „4967.87N” – stopnie dziesiętne wpisane
+    w pole minut): pozycja z takiej ramki jest pomijana (nie liczy się do miejsc, km ani skoków),
+    a w „Anomaliach” jest linia „Zły zapis współrzędnych: ZNAK – na mapach pokazuje się daleko od
+    prawdziwego miejsca”. Powód: stacja pogodowa SR9SMR-5 na Zbójnickiej Kopie (Szczyrk) przez
+    taki zapis „pokazywała się” w Tychach i dziennik brał to za dwa miejsca.
+  - Dwa urządzenia na jednym znaku: gdy pod jednym znakiem z SSID przeplatają się ramki dwóch
+    programów (np. stacja pogodowa i brama aprx) – co najmniej 6 zmian programu w dobie i co
+    najmniej 3 ramki każdego – raport podaje „Dwa urządzenia na jednym znaku: ZNAK”.
+  - Wpis SR9SMR-5 z doby 26.11 poprawiony (62 fałszywe skoki usunięte, miejsce: Szczyrk).
+  - „Dwa urządzenia na jednym znaku” liczone tylko z ramek z pozycją stacji (obiekty, telemetria
+    i statusy drugiego programu w tym samym miejscu się nie liczą – np. SR9KFZ-2: aprx z obiektami
+    przemienników i skrypt telemetrii) i tylko gdy programy podają pozycje różne o ponad 1 km
+    (SR9NRA, SR9WXM: program pogodowy i aprx z tą samą pozycją – nic do zgłoszenia).
+  - Skoki czujników temperatury: odczyt, który odskakuje o ponad 5°C od odczytu przed i po (a te
+    się zgadzają), jest pomijany – np. SQ9IDT-13 0,6 / −15,6 / 0,6°C i SQ9IWE-13 −1,1 / −13,3 /
+    −1,1°C trafiały do „najzimniej”. „Najzimniej” i „najcieplej” tylko ze stacji zgodnych
+    z sąsiadami (średnia doby do 10°C od mediany stacji w 40 km) – łapie też zepsuty czujnik
+    i stopnie Celsjusza wysłane w polu Fahrenheita.
+  - Zniekształcone znaki: znak z 1–2 ramkami, różniący się jedną literą od stacji aktywnej tej
+    doby (to samo SSID; zły kształt znaku albo to samo radio), to uszkodzona kopia – nie liczy się
+    do stacji i nie jest wymieniany (np. LSQ9MLW-9 obok SQ9MLW-9).
+  - „Błędne pozycje” dopiero od 3 złych ramek w dobie (pojedyncza to przekłamanie w drodze, np.
+    SR9WXP i SR9NCI miały po jednej na kilkaset); pozycja 0/0 to osobna linia „Brak pozycji GPS
+    (0/0)”, też od 3 ramek.
+
+
+2026-11-25 – Dziennik APRS: napięcia według typoszeregu, stała linia o obserwowanej stacji solarnej
+---------------------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Rodzaj zasilania rozpoznawany po typoszeregu (rada kolegi elektryka), po najwyższym
+    odczycie z doby: 2,8–4,4 V ogniwo 3,7 V, 4,4–5,6 V zasilanie 5 V (USB – bez oceny),
+    5,6–8,9 V pakiet 7,4 V, 8,9–15,5 V akumulator 12 V, 20–31 V akumulator 24 V; inne bez oceny.
+    Progi „niski”: 3,5 / 7,0 / 11,8 / 23,6 V.
+  - Lista niskich napięć jest sortowana według tego, jak bardzo akumulator jest rozładowany
+    względem swojego rodzaju (wcześniej według samych woltów, więc ogniwa 3 V zawsze wypychały
+    akumulatory 12 V). W linii jest nazwa rodzaju, np. „SR9WXJ: tylko 11,5 V (akumulator 12 V,
+    solar – niski)”. To samo w podsumowaniu miesiąca.
+  - Stały odczyt: gdy napięcie przez co najmniej 12 godzin (6 odczytów) ma jedną wartość,
+    raport pisze „cały czas 10,0 V (akumulator 12 V) – stały odczyt, czujnik?” zamiast
+    „zjechał do 10,0 V”. Działa dla odczytów zebranych od tego wydania.
+  - U stacji solarnych nie ma linii o wahaniach – ładowanie w dzień do 13–14,5 V to norma.
+  - Obserwowana stacja solarna zawsze w raporcie, jako pierwsza linia działu o zasilaniu:
+    „SP9ABC-2: 3,78–3,81 V (ogniwo 3,7 V, w normie)”; bez odczytu w dobie: „brak odczytu napięcia
+    w tej dobie”. Od 30.11 takie stacje wpisuje się do data\dziennik\obserwowane-znaki.txt.
+
+
+2026-11-25 – Dziennik APRS: temperatury i poryw z godziną, osobne okno dziennika
+------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Temperatury i najsilniejszy poryw mają godzinę odczytu (czas lokalny), np.
+    „Najzimniej: SQ9XYZ, −4,1°C o 6:55”. Gdy ta sama wartość była kilka razy, liczy się
+    pierwszy odczyt. To samo w rekordach dziennika i w temacie dnia (mróz, wichura).
+    W podsumowaniu miesiąca jest dzień i godzina odczytu, np. „(24 listopada 2026 o 23:40)” –
+    odczyt po 19:00 należy już do doby następnego dnia, więc dzień jest brany z odczytu.
+    Deszcz zostaje bez godziny (to suma).
+  - To jedyny wyjątek od zasady „bez godzin”: godzina może stać tylko tuż po temperaturze,
+    porywie albo dniu w podsumowaniu miesiąca. Każda inna godzina nadal wyrzuca linię.
+  - Okno dziennika jest osobnym oknem: ma minimalizację i maksymalizację oraz własną pozycję
+    na pasku zadań. Zostaje na ekranie, gdy główne okno jest zminimalizowane. Przycisk
+    „Dziennik APRS” (albo dymek o raporcie) przywraca je z paska zadań z tym samym dniem
+    i miejscem w tekście. Zamknięcie dziennika nigdy nie zamyka APRSBox, a zamknięcie
+    APRSBox zamyka też dziennik. Kliknięcie znaku przywraca zminimalizowane główne okno.
+
+
+2026-11-25 – Dziennik APRS: wykresy, „Kopiuj”, pomijane znaki, klikalne znaki, stan i powiadomienie
+---------------------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Wykresy w raporcie (w oknie dziennika i w pliku HTML; wersja TXT i „Kopiuj” zostają
+    tekstowe), pod rubryką o ruchu w sieci:
+      - raport dzienny: stacje dziennie na 2 m i LoRa (ostatnie 30 dni, tylko doby słuchane
+        co najmniej w 90%, od 3 takich dób), gdzie dziś nadają stacje (każda raz, według
+        głównego systemu: 2 m / LoRa / internet), ruch w ciągu doby – ramki całej sieci
+        w każdej godzinie (tylko doby liczone od 19:00, czyli od doby 25.11 19:00 – 26.11 19:00),
+      - podsumowanie miesiąca: stacje dzień po dniu (z podziałem na systemy) i kalendarz
+        aktywności (kolor od najspokojniejszego do najruchliwszego dnia miesiąca).
+    Wykresy są rysowane jako SVG (te same w oknie i w plikach raportu), kolory jak
+    w pozostałych wykresach APRSBox (2 m niebieski, LoRa pomarańczowy, internet zielony).
+  - Przycisk „Kopiuj” w oknie dziennika: pokazany raport jako tekst z myślnikami do schowka.
+  - Pomijane znaki: plik data\dziennik\pomijane-znaki.txt (tworzy się sam, z opisem). Znak
+    bez SSID ukrywa wszystkie jego SSID, znak z SSID tylko ten jeden. Ukryte stacje liczą się
+    w sumach, ale raport nie wymienia ich z nazwy (w listach ich miejsce zajmuje następna
+    stacja). Działa od następnego raportu.
+  - Klikalne znaki: kliknięcie znaku w raporcie otwiera kartę stacji w głównym oknie; okno
+    dziennika jest teraz zwykłym (niemodalnym) oknem i zostaje otwarte obok.
+  - Linia stanu w oknie: „Ostatni zbiór danych: GG:MM, bez błędów”; gdy zbieranie stoi ponad
+    15 minut albo ostatni zbiór się nie udał – czerwone ostrzeżenie.
+  - Powiadomienie: po zapisaniu raportu (ok. 19:01) i podsumowania miesiąca – dymek z ikony
+    APRSBox w zasobniku; kliknięcie dymku otwiera okno dziennika.
+
+Zmienione pliki:
+  - app\services\aprs_journal\charts.py (nowy – wykresy SVG), optout.py (nowy – pomijane znaki)
+  - app\services\aprs_journal\collector.py (ramki w każdej godzinie), stats.py (dane do wykresów,
+    pomijane znaki), writer.py (wykresy i linki w HTML), service.py (stan zbierania, powiadomienia)
+  - app\desktop\widgets\aprs_journal.py (okno), app\desktop\pages\traffic.py,
+    app\desktop\main_window.py (dymek w zasobniku), app\desktop\languages\pl.json
+  - tests\test_aprs_journal.py, tests\test_desktop_gui.py (nowe testy)
+  - DZIENNIK-APRS-NOTATKI.txt (opis nowości, pomysły na kolejne wykresy)
+
+
+2026-11-25 – Dziennik APRS: temat dnia, termometr w domu, trend akumulatorów
+----------------------------------------------------------------------------
+
+Co jest nowe (po przeglądzie, jak podobne rzeczy robią inni):
+  - Temat dnia: na górze raportu jedna linia z tym, co dziś najbardziej odstaje od normy,
+    w stałej kolejności ważności: rekord dziennika, słabnący akumulator digi lub iGate'a,
+    zmiana liczby stacji lub ramek o co najmniej 20% względem wczoraj lub tygodnia wcześniej,
+    LoRa wyprzedza 2 m (albo odwrotnie), iGate z co najmniej 3 uszkodzonymi ramkami, dwa
+    nadajniki na jednym znaku, poryw od 15 m/s, mróz od −10°C; gdy nic z tego – „spokojny
+    dzień”. Szczegóły zostają w swoich rubrykach (temat dnia to nagłówek).
+  - Termometr w domu (porównanie z sąsiadami, jak w kontroli jakości MADIS dla stacji CWOP):
+    stacja przez co najmniej 75% godzin cieplejsza o ponad 6°C od mediany co najmniej 3 stacji
+    w promieniu 30 km, przy własnej dobowej rozpiętości poniżej 4°C. Nie trafia do „najcieplej”
+    ani „najzimniej” i nie bije rekordów; w „Do sprawdzenia” jest linia z różnicą temperatur
+    (i z wilgotnością, gdy jest wyraźnie niższa niż u sąsiadów). Dane nie są kasowane.
+  - Trend akumulatorów: dzienne minimum napięcia z 7 dni (co najmniej 5 dni z odczytem); gdy
+    spadało w co najmniej 4 dniach i łącznie o 0,3 V (12 V), 0,1 V (Li-ion) albo 0,6 V (24 V),
+    raport podaje spadek, a gdy wypada to w ciągu 14 dni – za ile dni napięcie zejdzie poniżej
+    progu. Przy mrozie (sama stacja albo stacje pogodowe w promieniu 20 km poniżej 0°C) jest
+    dopisek, że odczyt może być zaniżony. Digi i iGate'y są wymieniane jako pierwsze.
+  - Porządki: usunięte zdublowane definicje w stats.py.
+
+Zmienione pliki:
+  - app\services\aprs_journal\stats.py, writer.py, phrases.py
+  - tests\test_aprs_journal.py (nowy test: temat dnia, termometr w domu, trend akumulatora)
+  - nowy plik DZIENNIK-APRS-NOTATKI.txt – opis narzędzia: wszystkie reguły, pliki, baza,
+    jak sprawdzić, że działa, znane ograniczenia i pomysły na później
+
+
+2026-11-25 – Dziennik APRS: poprawki po pierwszym starcie (SSID „-0”, pusta doba, kilometry, uszkodzone ramki)
+--------------------------------------------------------------------------------------------------------------
+
+Co jest poprawione:
+  - „-0” to brak SSID: SP9TKN-0 to ta sama stacja co SP9TKN. Jedna z bramek w sieci wysyła do
+    APRS-IS to, co słyszy, z dopisanym „-0” – takie stacje liczyły się podwójnie (osobny wiersz
+    i te same ramki drugi raz). Teraz to jeden znak, a ta sama ramka z bramki to duplikat.
+  - Pusta doba: przy pierwszym starcie kilka spóźnionych wpisów ze strony DLM (z godziną sprzed
+    19:00 poprzedniego dnia) założyło dobę, której dziennik nie słuchał, i powstał pusty raport
+    „0 stacji”. Teraz dobą jest tylko okres z własnymi ramkami: tylko taki dostaje raport, liczy
+    się do historii, do podsumowania miesiąca i do porównań.
+  - Porównanie z wczoraj i z tygodniem wcześniej: dzień z pokryciem nasłuchu 0% był brany za
+    pełny. Teraz porównanie jest tylko z dniem słuchanym co najmniej w 90%.
+  - Kilometrówka na znak: SSID jednego znaku jeżdżące po kolei (np. rano -6, potem -8) się
+    sumują, a jadące w tym samym czasie (np. dwa trackery w jednym aucie) nie – w każdym
+    5-minutowym okienku liczy się najdłuższy odcinek spośród SSID znaku. Okienka z czasem są
+    tylko wewnętrzne: po raporcie znikają, a zostaje sama suma km na znak (do podsumowania
+    miesiąca). Na liście jest znak bez SSID. Liczba stacji, gaduły, nowe stacje, akumulatory
+    i anomalie zostają osobno dla każdego SSID.
+  - Uszkodzone ramki zamiast teleportów: pozycja daleko i zaraz z powrotem w następnej ramce to
+    uszkodzona kopia (np. 019° zamiast 018° w długości geograficznej), a nie podróż. Taka ramka
+    nie robi teleportu i nie zmienia stacji stałej w ruchomą; raport podaje ją w „Do sprawdzenia”
+    razem z iGate'em, który ją przepuścił. Teleport liczy się dopiero wtedy, gdy stacja zostaje
+    w nowym miejscu, a dwa nadajniki na jednym znaku – gdy powroty powtarzają się (co najmniej
+    trzy) do tego samego drugiego miejsca. Jedna daleka pozycja nie zwiększa też rozrzutu stacji
+    (liczą się dwie z rzędu).
+
+Dane przy wdrożeniu (APRSBox zatrzymany na czas zmian):
+  - usunięty pusty raport z doby 23.11 19:00 – 24.11 19:00 (wiersz w bazie i pliki
+    data\dziennik\dzien-2026-11-24.*) razem z wierszami tej doby;
+  - w bieżącej dobie wiersze „-0” połączone ze znakiem bez SSID (duplikat usunięty, a stacja
+    znana tylko jako „-0” dostała znak bez „-0”);
+  - w bieżącej dobie poprawiony wiersz SP9DLM: „teleport” 71 km z jednej uszkodzonej ramki
+    zamieniony na uszkodzoną ramkę, stacja znów stała.
+
+Zmienione pliki:
+  - app\services\aprs_journal\collector.py, stats.py, service.py
+  - app\services\aprs_journal\writer.py, phrases.py (linia o uszkodzonych ramkach)
+  - tests\test_aprs_journal.py (nowe testy: „-0”, spóźnione wpisy, pusta doba, kilometry na znak,
+    porównanie z dniem słuchanym 0%, uszkodzona ramka zamiast teleportu)
+
+
+2026-11-25 – Dziennik APRS: codzienny raport sieci APRS na Śląsku
+-----------------------------------------------------------------
+
+Co jest nowe:
+  - W Monitorze ruchu, po lewej od „Logi ruchu”, jest przycisk „Dziennik APRS”. Otwiera okno
+    z raportem dziennym (strzałki: poprzednie dni), przyciskiem „Podsumowanie miesiąca” (przed
+    końcem miesiąca: „miesiąc do dziś”), „Podgląd na teraz” (bieżąca doba, bez zapisu)
+    i „Otwórz folder”.
+  - Raport powstaje codziennie o 19:00 za dobę od 19:00 do 19:00 (czas komputera; w dniu zmiany
+    czasu doba ma 23 albo 25 godzin i raport to podaje). Podsumowanie miesiąca – ostatniego dnia
+    miesiąca o 19:00. Jeśli APRSBox o 19:00 nie działał, raport powstaje zaraz po starcie.
+  - Raport jest w punktach (myślniki), bez długiego tekstu. Rubryki pojawiają się tylko wtedy,
+    gdy jest o czym pisać: ruch na 2 m, LoRa i w internecie z porównaniem do wczoraj i tygodnia
+    wcześniej, mecz 2 m – LoRa, infrastruktura (digipeatery, iGate'y, stacje pogodowe), goście,
+    nowi / powroty / zaginieni, rekordy (najdalszy bezpośredni odbiór i rekordy dziennika), uszy
+    sieci (iGate'y i digipeatery, które usłyszały najwięcej stacji), kilometrówka, gaduły / za
+    często / milczki, zasilanie i solary, pogoda, anomalie (teleporty, błędne pozycje, dwa
+    nadajniki na jednym znaku, stała stacja w podróży, zegary, zawieszone czujniki, za długie
+    ścieżki, obce ramki z IS na RF, ramki nie do odczytania), sprzęt, wiadomości.
+  - Obszar: województwo śląskie (uproszczony obrys granicy z danych PRG, dokładność ok. 0,4 km).
+    O tym, czy stacja jest „nasza”, decyduje położenie i zachowanie, nie cyfra w znaku (okręgi
+    są umowne): stała stacja na Śląsku, każdy znak, którego podstawa ma tu stałą stację (np.
+    domek), i każdy, kto bywa tu regularnie. Goście to pozostali – zwykle mobilni; ta rubryka
+    pojawia się po 14 dniach historii. Stacje CWOP liczą się tylko w pogodzie.
+  - Źródła: własny odbiór 2 m i LoRa, APRS-IS, stacje pogodowe i strona odbiorcza SP9DLM. Raport
+    opisuje całą sieć, bez porównań między źródłami. Adres strony DLM nigdy nie trafia do raportu.
+  - Prywatność – reguły w kodzie: bez godzin zdarzeń innych stacji, bez miejsc, tras,
+    współrzędnych i lokatorów; kilometry tylko jako suma; najdalszy odbiór tylko między stacjami
+    stałymi; z wiadomości tylko liczby. Każda linia przechodzi automatyczną kontrolę, a ta, która
+    ją oblewa, wypada. Po zapisaniu raportu pozycje i czasy stacji z tej doby są kasowane
+    (stacje mobilne nie zostawiają żadnej pozycji).
+  - Tekst pisze lokalny „model” (bez płatnego AI). Model sieci uczy się z zebranych dni, co jest
+    normalne dla każdej stacji. Silnik języka składa zwroty z banku: kilkaset wariantów, poprawna
+    odmiana liczb, bez powtórek przez 30 dni, kilka śląskich regionalizmów na raport, neutralnie.
+    Własne zwroty można dopisywać do data\dziennik\frazy-wlasne.txt (opis w pliku).
+  - Pliki raportów: data\dziennik\dzien-RRRR-MM-DD.json/.html/.txt
+    i miesiac-RRRR-MM.json/.html/.txt (dane: same zestawienia po filtrze prywatności).
+  - Zbieranie co 5 minut (ramki w bazie żyją tylko 6 godzin); jedna porcja liczy się w ułamku
+    sekundy. Liczby dób są trzymane 400 dni, powiązania „kto kogo słyszał” 62 dni.
+  - Progi (app\services\aprs_journal\stats.py): stała stacja częściej niż co 10 min (pozycje
+    i pogoda), telemetria częściej niż co 5 min, stacja mobilna z odstępem poniżej 15 s, 10 i więcej
+    powtórek identycznej ramki, 3 razy więcej niż zwykle (po 5 dniach historii). Nowi – po 14 dniach
+    historii, powroty – po 14 dniach ciszy, zaginieni – regularne stacje stałe milczące od 3 dni.
+  - Przy wdrożeniu do filtra APRS-IS „m/100” dochodzi prostokąt województwa
+    „a/51.15/17.95/49.35/20.05”: cały Śląsk w danych, na mapie głównej trochę więcej stacji.
+    Nadawanie bez zmian.
+
+Zmienione pliki:
+  app/services/aprs_journal/          nowy pakiet: area, periods, collector, stats, phrases, writer, service
+  app/db.py                           tabele journal_* (liczby dób, powiązania, meta, telemetria, raporty, zwroty)
+  app/desktop/widgets/aprs_journal.py okno „Dziennik APRS”
+  app/desktop/pages/traffic.py        przycisk „Dziennik APRS” po lewej od „Logi ruchu”
+  app/desktop/app.py                  start i zatrzymanie usługi dziennika
+  app/desktop/languages/pl.json       napisy okna
+  tests/test_aprs_journal.py          testy: obszar, okresy, zbieranie, liczby, tekst, prywatność, zapis, harmonogram
+  tests/test_desktop_gui.py           test: przycisk i okno w Monitorze ruchu
+
+
+2026-11-25 – Analizator ruchu: wybór mapy, czarna mapa, badana stacja zawsze widoczna
+-------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Mapa analizatora ma własny wybór mapy (lista „Mapa” pod przełącznikami warstw), ze źródeł
+    włączonych w Ustawieniach. Domyślnie czarna mapa (pierwsze włączone źródło z „dark”
+    w adresie albo „ciemna” w nazwie, np. CARTO ciemna); wybór jest zapamiętywany.
+    Mapa główna zostaje przy swoim źródle.
+  - Pierwszy widok mapy analizatora jest o jeden poziom zoomu bliżej niż dopasowany (środek
+    obszaru ruchu stacji, jak dotąd).
+  - Badana stacja jest zawsze na mapie: gdy przy tym zoomie wypadłaby poza mapę albo za blisko
+    krawędzi, widok przesuwa się tylko tyle, żeby była widoczna razem z podpisem znaku; zoom
+    się nie zmienia. Tak samo po zmianie wielkości okna i po przełączeniu warstw. Ręcznie mapę
+    można przesuwać i przybliżać dowolnie.
+  - Raport PDF ma mapę zawsze na czarnej mapie: ten sam widok co na ekranie (środek, zoom,
+    wielkość, strzałki, stacje), rysowany osobno w tle, niezależnie od mapy wybranej
+    w analizatorze. Gdy badanej stacji nie ma w tym widoku (np. po przesunięciu mapy), widok
+    w raporcie przesuwa się tak samo, żeby ją objąć.
+    Gdy żadna czarna mapa nie jest włączona – jak dotąd zdjęcie mapy z ekranu.
+
+Zmienione pliki:
+  app/desktop/tiles.py                  osobne źródła map (analizator, raport), wykrycie czarnej mapy
+  app/desktop/widgets/map_view.py       zasięg znacznika z podpisem (do pilnowania badanej stacji)
+  app/desktop/widgets/route_map.py      lista „Mapa”, czarna mapa domyślnie, zoom +1, badana stacja
+                                        zawsze na mapie, widok do raportu
+  app/desktop/widgets/traffic_analyzer.py raport PDF bierze mapę z czarnego widoku
+  app/desktop/languages/pl.json         tekst „Mapa”
+  tests/test_desktop_widgets.py         testy: czarna mapa domyślnie, osobny wybór, zoom +1, badana
+                                        stacja na mapie (też w PDF i po przesunięciu), mapa PDF
+
+
+2026-11-24 – Analizator ruchu: mapa na ruch stacji, przewijanie strony, raport PDF
+----------------------------------------------------------------------------------
+
+Co było nie tak:
+  - Mapa tras w analizatorze często pokazywała całą Polskę zamiast ruchu analizowanej stacji: na długiej
+    stronie mapa dostawała swój rozmiar, zanim się pokazała, i dopasowanie widoku się nie wykonywało.
+  - Kółko myszy nad mapą przybliżało ją, więc strony nie dało się przewinąć poniżej mapy.
+
+Co jest teraz:
+  - Pierwszy widok obejmuje ruch tej stacji: wszystkie stacje na trasach jej ramek i stacje, których ramki
+    powtarza (do miejsca, gdzie jest 90% tego ruchu liczonego ramkami; najdalej 250 km). Dalsze strzałki są
+    narysowane, widać je po oddaleniu. Widok dopasowuje się po ułożeniu strony i przy zmianie rozmiaru okna,
+    dopóki mapy nie ruszysz.
+  - Kółko myszy przewija stronę. Mapę przybliża dopiero po kliknięciu w nią, przez 5 s (każdy obrót kółka przy
+    przybliżaniu przedłuża ten czas). Przyciski + / − działają zawsze.
+  - Przycisk „Generuj PDF” obok wyboru okresu: cała analiza z wybranego okresu jako PDF (A4) – wnioski,
+    wszystkie tabele analizatora, mapa tras tak jak jest pokazana (z legendą), lista wszystkich strzałek mapy
+    oraz wszystkie ramki z okresu, w których występuje znak (czas UTC, interfejs, RX/TX, ramka). Program pyta,
+    gdzie zapisać (pamięta ostatni folder, za pierwszym razem Dokumenty), a po zapisaniu otwiera PDF.
+    Dla 96 h naszej stacji (ok. 5500 ramek, 165 stron) trwa to kilka sekund; program w tym czasie działa
+    normalnie.
+
+Zmienione pliki:
+  app/desktop/widgets/route_map.py      pierwszy widok na ruch stacji, kółko po kliknięciu (5 s)
+  app/desktop/widgets/traffic_analyzer.py  przycisk „Generuj PDF”; sekcje analizy wspólne dla karty i PDF
+  app/desktop/analysis_report.py        nowy: raport PDF (Qt, bez dodatkowych bibliotek)
+  app/desktop/languages/pl.json         teksty
+  tests/test_desktop_widgets.py         testy pierwszego widoku i kółka myszy
+  tests/test_station_analysis.py        test raportu PDF
+  tests/test_desktop_gui.py             przycisk „Generuj PDF” w karcie stacji
+
+
 2026-11-22 – Analizator ruchu: mapa tras („kto kogo usłyszał”)
 --------------------------------------------------------------
 
