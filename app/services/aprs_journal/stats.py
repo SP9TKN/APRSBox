@@ -20,13 +20,18 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.db import fetch_all, fetch_one
-from app.services.aprs_journal import optout, periods
+from app.services.aprs_journal import optout, periods, uhf
 from app.services.aprs_journal.area import distance_km, in_silesia
 from app.services.aprs_journal.collector import base_call, callsign_km, own_call
 
 POLISH_PREFIXES = ("SP", "SQ", "SR", "SN", "SO", "3Z", "HF")
 CWOP_RE = re.compile(r"^[A-Z]W\d{4}$")
-SYSTEMS = ("2m", "lora", "net")
+# 70 cm FM (432,500 MHz) next to 2 m, LoRa and the internet: stations a 70 cm gateway put into the network (SQ9KFZ,
+# 2026-12-29; the gateways in data/dziennik/bramki-70cm.txt).
+SYSTEMS = ("2m", "lora", "uhf", "net")
+# A station a 70 cm gateway heard in this many last periods (this one included) and no other ear heard directly in
+# them is on 70 cm alone: frames of the mixed gateways (70 cm and 2 m under one callsign) count on 70 cm FM for it.
+UHF_MEMORY_DAYS = 30
 LOCAL_DAYS = 30  # the window for "has a home here" and "is here often"
 REGULAR_DAYS = 8  # in the area on this many of the last LOCAL_DAYS periods: one of ours, whatever the callsign
 NEW_HISTORY = 14  # periods of history before anybody is called new
@@ -97,10 +102,16 @@ WIND_SPIKE_FACTOR = 4.0
 # A gust over GUST_SANE_MIN and more than GUST_FACTOR_MAX times the mean wind of the same reading is the sensor
 # (gusts reach ~1.5-2.5 times the mean wind, up to ~3 on a windy summit), 2026-11-27.
 GUST_SANE_MIN = 15.0
+WINDY_MS = 15.0  # a station with a gust this strong counts for the wind topic (it needs several: 2026-12-04)
 GUST_FACTOR_MAX = 4.0
 GUST_CALM_MS = 2.0
 NEIGHBOUR_KM = 40.0
 NEIGHBOUR_MIN_HOURS = 3
+# A sensor in the sun (no radiation shield): hours this much warmer than the stations around don't count, when
+# they are at most SUN_MAX_SHARE of the station's hours (SP9UVG-13, 01.12: +10..+15 C at 10-12, normal at night).
+SUN_EXCESS_C = 8.0
+SUN_MAX_SHARE = 0.5
+SUN_DAY_HOURS = (8, 17)  # local: readings in these hours = the sun; others just "warmer than around"
 # Bad positions named only when repeated: one broken frame is a transmission error (2026-11-26).
 BAD_MIN_FRAMES = 3
 # A corrupted copy of a callsign (LSQ9MLW-9 next to SQ9MLW-9, 2026-11-26): at most COPY_MAX_FRAMES frames, one
@@ -284,6 +295,9 @@ class Period:
     def _classify(self) -> None:
         rows = self.rows
         igate_lora = {call for call, row in rows.items() if "lora" in str(row.get("dev") or "").lower()}
+        listed = uhf.load()
+        uhf_gateways, mixed = listed.gateways, listed.mixed
+        self.uhf_only = self._uhf_only(listed)
         gated: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         direct_hearers: dict[str, set[str]] = defaultdict(set)
         for hearer, kind, call, seen, direct in self.links:
@@ -307,15 +321,26 @@ class Period:
         self.guests: set[str] = set()
         for call, row in rows.items():
             counts = {"2m": float(row.get("rf2m", 0) + row.get("dlm2m", 0)),
-                      "lora": float(row.get("rflora", 0) + row.get("dlmlora", 0)), "net": 0.0}
+                      "lora": float(row.get("rflora", 0) + row.get("dlmlora", 0)), "uhf": 0.0, "net": 0.0}
             for igate, seen in gated.get(call, {}).items():
-                if row.get("lora") and not (row.get("rf2m") or row.get("dlm2m")):
+                if igate in uhf_gateways or (igate in mixed and call in self.uhf_only):
+                    counts["uhf"] += seen
+                elif row.get("lora") and not (row.get("rf2m") or row.get("dlm2m")):
                     counts["lora"] += seen
                 elif igate in igate_lora:
                     counts["lora"] += seen
                 else:
                     counts["2m"] += seen
-            if not (counts["2m"] or counts["lora"]):
+            if call in uhf_gateways:
+                # The 70 cm gateway itself transmits on 70 cm; what it sends on 2 m goes out under its 2 m callsign.
+                counts = {"2m": 0.0, "lora": 0.0, "uhf": float(max(1, int(row.get("n", 0)))), "net": 0.0}
+            elif counts["uhf"]:
+                # Heard on 70 cm: its frames passed on to 2 m by the gateway's own 2 m digipeater are no 2 m
+                # transmissions of the station (the user, 2026-12-29: "żeby nie podbijały 2 m").
+                moved = min(float(row.get("x70", 0)), counts["2m"])
+                counts["2m"] -= moved
+                counts["uhf"] += moved
+            if not (counts["2m"] or counts["lora"] or counts["uhf"]):
                 counts["net"] = float(row.get("net", 0) + row.get("cwop", 0))
             self.systems[call] = {system for system, value in counts.items() if value > 0}
             self.primary[call] = max(counts, key=lambda system: counts[system]) if any(counts.values()) else "net"
@@ -333,6 +358,30 @@ class Period:
                 self.guests.add(call)
 
     # views
+    def _uhf_only(self, listed: uhf.Gateways) -> set[str]:
+        """Stations on 70 cm alone: a 70 cm gateway heard them in the last UHF_MEMORY_DAYS periods and no other ear
+        (the own radios, the receive page, any iGate but the 70 cm and mixed ones) heard them directly in that time.
+        SQ9ONP (2026-12-29): 1.7 km from the own radio and never heard on 2 m in 82 days, yet counted on 2 m because
+        SP9ARL, SP9SKP-10 and SP9WPN-11 - mixed gateways - put it into the network more often than SR9KFZ-2."""
+        if not listed.gateways or not listed.mixed:
+            return set()
+        start = periods.shift(self.key, -(UHF_MEMORY_DAYS - 1))
+        gateways = sorted(listed.gateways)
+        heard = sorted({str(r["call"]) for r in fetch_all(
+            "SELECT DISTINCT call FROM journal_link_period WHERE period_key >= ? AND period_key <= ? "
+            f"AND kind = 'igate' AND hearer IN ({','.join('?' * len(gateways))})", (start, self.key, *gateways))})
+        ears = listed.gateways | listed.mixed
+        elsewhere: set[str] = set()
+        for index in range(0, len(heard), 400):
+            chunk = heard[index:index + 400]
+            for r in fetch_all(
+                    "SELECT DISTINCT call, hearer, kind FROM journal_link_period WHERE period_key >= ? AND period_key <= ? "
+                    f"AND direct > 0 AND kind IN ('igate', 'rxd') AND call IN ({','.join('?' * len(chunk))})",
+                    (start, self.key, *chunk)):
+                if r["kind"] == "rxd" or str(r["hearer"]) not in ears:
+                    elsewhere.add(str(r["call"]))
+        return set(heard) - elsewhere - set(listed.gateways)
+
     def stations(self) -> list[str]:
         """Amateur stations in the area (the CWOP weather stations are counted with the weather only)."""
         return sorted(call for call in self.area if not is_cwop(call))
@@ -415,7 +464,7 @@ def _top(items: list[tuple[str, float]], count: int = TOP) -> list[tuple[str, fl
 
 def _talk(period: Period) -> dict[str, Any]:
     stations = period.stations()
-    rf = [c for c in stations if period.systems.get(c, set()) & {"2m", "lora"}]
+    rf = [c for c in stations if period.systems.get(c, set()) & {"2m", "lora", "uhf"}]
     listened = period.listened_seconds()
     day_share = max(0.05, listened / 86400.0)
     talkers = [{"call": c, "frames": n} for c, n in _top([(c, period.row(c).get("n", 0)) for c in stations])]
@@ -488,6 +537,7 @@ def _ears(period: Period) -> dict[str, Any]:
 
 def _dx(period: Period) -> dict[str, Any]:
     best: dict[str, dict[str, Any]] = {}
+    listed = uhf.load()
     for hearer, kind, call, _seen, direct in period.links:
         if kind not in ("igate", "rxd") or not direct or not (_named(call) and _named(hearer)):
             continue
@@ -500,6 +550,10 @@ def _dx(period: Period) -> dict[str, Any]:
             continue
         km = distance_km(station["rlat"], station["rlon"], receiver["rlat"], receiver["rlon"])
         system = period.primary.get(call, "2m")
+        if kind == "igate" and (hearer in listed.gateways or (hearer in listed.mixed and call in period.uhf_only)):
+            system = "uhf"  # heard by the 70 cm gateway: a 70 cm reception, whatever the station's main system
+        elif system == "uhf":
+            system = "2m"  # a 70 cm station heard by an ear on 2 m (2026-12-29)
         if system == "net" or km < 1 or km > DX_MAX_KM:
             continue  # beyond DX_MAX_KM: a wrong position (see _rf_misfits), not a DX
         if system not in best or km > best[system]["km"]:
@@ -732,11 +786,21 @@ def _wx(period: Period) -> dict[str, Any]:
         with_wind = [index for index, row in enumerate(rows_of_call) if row["wind_speed_ms"] is not None]
         blown = wind_spikes([float(rows_of_call[index]["wind_speed_ms"]) for index in with_wind])
         wind_spiked[call] = {with_wind[position] for position in blown}
+    # The hours of a sensor heated by the sun: their temperatures go like a spike's (not the weather).
+    first_hours: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    for call, rows_of_call in readings.items():
+        for index, row in enumerate(rows_of_call):
+            if index not in spiked[call] and row["temperature_c"] is not None \
+                    and -45.0 <= float(row["temperature_c"]) <= 50.0:
+                first_hours[call][str(row["observed_at"])[:13]].append(float(row["temperature_c"]))
+    sunny = _sun_readings(period, readings, spiked, {call: {hour: statistics.fmean(found)
+                                                            for hour, found in hours.items()}
+                                                     for call, hours in first_hours.items()})
     for call, index, row in ((c, i, r) for c, rows_of_call in readings.items() for i, r in enumerate(rows_of_call)):
         observed = str(row["observed_at"])
         span = spans.setdefault(call, [observed, observed])
         span[0], span[1] = min(span[0], observed), max(span[1], observed)
-        spike = index in spiked[call]  # one reading far off the ones before and after: the sensor, not the weather
+        spike = index in spiked[call] or index in sunny.get(call, {})  # the sensor, not the weather
         bad_wind = index in wind_spiked[call]  # the whole wind of a glitching reading goes, mean and gust
         bad_gust = bad_wind or not gust_plausible(row["wind_gust_ms"], row["wind_speed_ms"])
         for name in ("temperature_c", "humidity_percent", "wind_gust_ms", "wind_speed_ms", "rain_24h_mm",
@@ -760,9 +824,51 @@ def _wx(period: Period) -> dict[str, Any]:
         if sane:
             lows[call] = min(sane)
     cached = {"values": values, "spans": spans, "hourly_t": hourly_t, "hourly_h": hourly_h, "lows": lows,
-              "extremes": extremes}
+              "extremes": extremes,
+              "sunny": {call: {"excess": max(warm.values()),
+                               "sun": all(_daytime(str(readings[call][index]["observed_at"])) for index in warm)}
+                        for call, warm in sunny.items()}}
     period._wx_cache = cached  # type: ignore[attr-defined]
     return cached
+
+
+def _sun_readings(period: Period, readings: dict[str, list[Any]], spiked: dict[str, set[int]],
+                  hourly: dict[str, dict[str, float]]) -> dict[str, dict[int, float]]:
+    """Per station its readings (index: how much warmer) SUN_EXCESS_C or more above the median of the hourly means
+    of at least INDOOR_NEIGHBOURS stations within NEIGHBOUR_KM in the same hour - when they are at most SUN_MAX_SHARE
+    of its readings (warm all day: the indoor rule)."""
+    places = {call: _place(period, call) for call in readings}
+    found: dict[str, dict[int, float]] = {}
+    for call, rows_of_call in readings.items():
+        here = places.get(call)
+        if here is None:
+            continue
+        near = [other for other in hourly if other != call and places.get(other) is not None
+                and distance_km(*here, *places[other]) <= NEIGHBOUR_KM]
+        warm: dict[int, float] = {}
+        counted = 0
+        hours_seen: set[str] = set()
+        for index, row in enumerate(rows_of_call):
+            if index in spiked.get(call, set()) or row["temperature_c"] is None \
+                    or not -45.0 <= float(row["temperature_c"]) <= 50.0:
+                continue
+            counted += 1
+            hour = str(row["observed_at"])[:13]
+            hours_seen.add(hour)
+            around = [hourly[other][hour] for other in near if hour in hourly[other]]
+            if len(around) >= INDOOR_NEIGHBOURS:
+                excess = float(row["temperature_c"]) - statistics.median(around)
+                if excess >= SUN_EXCESS_C:
+                    warm[index] = round(excess, 1)
+        # Warm most of a long day: the indoor rule's; a station with few hours is judged here too.
+        if warm and (len(warm) <= SUN_MAX_SHARE * counted or len(hours_seen) < INDOOR_MIN_HOURS):
+            found[call] = warm
+    return found
+
+
+def _daytime(observed: str) -> bool:
+    hour = datetime.fromtimestamp(_epoch(observed)).hour
+    return SUN_DAY_HOURS[0] <= hour < SUN_DAY_HOURS[1]
 
 
 def gust_plausible(gust: Any, speed: Any) -> bool:
@@ -1042,7 +1148,8 @@ def _weather(period: Period) -> dict[str, Any]:
             low, high = min(sane), max(sane)
             if cold is None or low < cold["t"]:
                 cold = {"call": call, "t": round(low, 1), **_at(extreme.get("low"))}
-            if hot is None or high > hot["t"]:
+            # A sensor found heating up in the sun is no warmest station that day (its tail cools slowly).
+            if call not in wx.get("sunny", {}) and (hot is None or high > hot["t"]):
                 hot = {"call": call, "t": round(high, 1), **_at(extreme.get("high"))}
         gusts = [g for g in series.get("wind_gust_ms", []) if 0 <= g <= 70]
         if gusts and (gust is None or max(gusts) > gust["ms"]):
@@ -1050,9 +1157,14 @@ def _weather(period: Period) -> dict[str, Any]:
         rains = [r for r in series.get("rain_24h_mm", []) + series.get("rain_midnight_mm", []) if 0 <= r <= 300]
         if rains and max(rains) > 0 and (rain is None or max(rains) > rain["mm"]):
             rain = {"call": call, "mm": round(max(rains), 1)}
-    return {"stations": len(values), "cold": cold, "hot": hot, "gust": gust, "rain": rain,
+    # Stations with a (plausible) gust of WINDY_MS or more: one mountain top alone is no windy day (SR9SMR, 03.12).
+    windy = sorted(call for call, series in values.items()
+                   if any(WINDY_MS <= g <= 70 for g in series.get("wind_gust_ms", [])))
+    return {"stations": len(values), "cold": cold, "hot": hot, "gust": gust, "rain": rain, "windy": windy,
             "avg": _average_temperature(wx, indoors), "stuck": sorted(stuck)[:5], "crazy": sorted(crazy)[:5],
             "snow": _snow(period, wx), "warnings": _warnings_on_air(period),
+            "sunny": [{"call": call, **found} for call, found in sorted(
+                wx.get("sunny", {}).items(), key=lambda item: (-item[1]["excess"], item[0])) if _named(call)][:5],
             "indoor": [item for item in indoor if _named(item["call"])]}
 
 
@@ -1165,7 +1277,7 @@ def _devices(period: Period) -> dict[str, Any]:
     names: Counter[str] = Counter()
     lora = known = 0
     for call in period.stations():
-        if not period.systems.get(call, set()) & {"2m", "lora"}:
+        if not period.systems.get(call, set()) & {"2m", "lora", "uhf"}:
             continue
         row = period.row(call)
         name = str(row.get("dev") or "").strip()
@@ -1326,13 +1438,18 @@ def _trend_points(key: str, current: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         totals = data.get("totals") or {}
         if totals and float((data.get("coverage") or {}).get("share") or 0.0) >= COVERAGE_WARN:
-            points.append({"day": str(row["period_key"]), "2m": int((totals.get("2m") or {}).get("stations") or 0),
-                           "lora": int((totals.get("lora") or {}).get("stations") or 0)})
+            points.append(_trend_point(str(row["period_key"]), totals))
     if float((current.get("coverage") or {}).get("share") or 0.0) >= COVERAGE_WARN:
-        totals = current.get("totals") or {}
-        points.append({"day": key, "2m": int((totals.get("2m") or {}).get("stations") or 0),
-                       "lora": int((totals.get("lora") or {}).get("stations") or 0)})
+        points.append(_trend_point(key, current.get("totals") or {}))
     return points
+
+
+def _trend_point(day: str, totals: dict[str, Any]) -> dict[str, Any]:
+    point: dict[str, Any] = {"day": day, "2m": int((totals.get("2m") or {}).get("stations") or 0),
+                             "lora": int((totals.get("lora") or {}).get("stations") or 0)}
+    if "uhf" in totals:  # 70 cm FM counted since 2026-12-29: the days before have no value, not a zero
+        point["uhf"] = int((totals.get("uhf") or {}).get("stations") or 0)
+    return point
 
 
 def _hourly(period: Period) -> dict[str, Any] | None:
@@ -1366,7 +1483,35 @@ def daily(key: str, *, now: float | None = None) -> dict[str, Any]:
     stats["records"] = _records(stats, key)
     stats["trend"] = _trend_points(key, stats)
     stats["hourly"] = _hourly(period)
+    stats["lead_recent"], stats["avg_prev"] = _before(key)
     return stats
+
+
+LEAD_MEMORY = 2  # the topic of the day: the kinds of the last reports it should not repeat (the user, 2026-12-01)
+
+
+def _before(key: str) -> tuple[list[dict[str, str]], float | None]:
+    """The topics of the day of the last LEAD_MEMORY reports (newest first: their kind, or the text of an older report
+    the writer recognises) and yesterday's mean temperature (a topic: much warmer or colder than yesterday)."""
+    recent: list[dict[str, str]] = []
+    avg_prev = None
+    for back in range(1, LEAD_MEMORY + 1):
+        row = fetch_one("SELECT stats_json FROM journal_reports WHERE kind = 'daily' AND period_key = ?",
+                        (periods.shift(key, -back),))
+        try:
+            data = json.loads(row["stats_json"] or "{}") if row is not None else {}
+        except ValueError:
+            data = {}
+        report = data.get("report") or {}
+        sections = report.get("summary") or report.get("sections") or []
+        first = sections[0] if sections else None
+        text = str(first[1][0]) if first and first[1] else ""
+        if report:
+            recent.append({"kind": str(report.get("lead_kind") or ""), "text": text})
+        if back == 1:
+            avg = (data.get("weather") or {}).get("avg") or {}
+            avg_prev = float(avg["t"]) if avg.get("t") is not None else None
+    return recent, avg_prev
 
 
 # ------------------------------------------------------------------------------------------------ one month

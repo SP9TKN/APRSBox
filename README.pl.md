@@ -61,11 +61,13 @@ z fikcyjnymi znakami (<code>scripts/desktop_screenshots.py</code>).</sub></p>
   i strona odbioru innej stacji), iGate'y, które wysłały je do APRS-IS, czyje ramki powtarza, a na karcie własnej
   stacji cała sieć słyszana przez RF. Pomysł za mapą analizy bramki SP9DLM.
 - **Dziennik APRS** — codzienny raport (o 21:00) i podsumowanie miesiąca sieci APRS na Śląsku, po polsku, z
-  własnego odbioru, APRS-IS i stacji pogodowych: ruch w systemach (2 m, LoRa, internet), najbardziej zapracowane
-  iGate'y i digipeatery, rekordy, pogoda z ostrzeżeniami IMGW z eteru i śniegiem, akumulatory oceniane według
-  typoszeregu, anomalie (teleporty, uszkodzone ramki, źle zapisane współrzędne, bramki wypuszczające internet na
-  radio), sprzęt i wiadomości. Osobne okno z wykresami, ikona książki w panelu bocznym, która świeci, dopóki raport
-  nie zostanie przeczytany. Wbudowane zasady prywatności (bez godzin i miejsc działań innych stacji), znaki do
+  własnego odbioru, APRS-IS i stacji pogodowych: ruch w systemach (2 m, LoRa, 70 cm FM przez bramki z
+  `data/dziennik/bramki-70cm.txt`, internet), najbardziej zapracowane iGate'y i digipeatery, rekordy, pogoda
+  z ostrzeżeniami IMGW z eteru i śniegiem, akumulatory oceniane według typoszeregu, anomalie (teleporty, uszkodzone
+  ramki, źle zapisane współrzędne, bramki wypuszczające internet na radio), sprzęt i wiadomości oraz Temat dnia,
+  który zmienia się z dnia na dzień. Osobne okno z wykresami i przyciskiem „Generuj PDF”, ikona książki w panelu
+  bocznym, która świeci, dopóki raport nie zostanie przeczytany (także gdy oznaczył go inny program korzystający
+  z tego samego pliku ustawień). Wbudowane zasady prywatności (bez godzin i miejsc działań innych stacji), znaki do
   ukrycia w `data/dziennik/pomijane-znaki.txt`. Lokalny model zwrotów — bez usług AI, nic nie wychodzi z komputera.
 - **Analizator ruchu: raport PDF i lepsze mapy** — „Generuj PDF” (podsumowanie, mapa, tabela tras, wszystkie
   ramki z okresu); mapa dopasowuje się do ruchu stacji, kółko myszy przewija stronę, a mapę przybliża tylko przez

@@ -54,11 +54,13 @@ FORMS = {
     "powtorka": ("powtórka", "powtórki", "powtórek"),
     "raz": ("raz", "razy", "razy"),
 }
-SYSTEM_NAMES = {"2m": ("2 m", "na 2 m"), "lora": ("LoRa 70 cm", "na LoRa"), "net": ("Internet (APRS-IS)", "w internecie")}
+# 70 cm FM: stations a 70 cm gateway of bramki-70cm.txt put into the network (SQ9KFZ, 2026-12-29).
+SYSTEM_NAMES = {"2m": ("2 m", "na 2 m"), "lora": ("LoRa 70 cm", "na LoRa"), "uhf": ("70 cm FM (432,500)", "na 70 cm FM"),
+                "net": ("Internet (APRS-IS)", "w internecie")}
 RECORD_NAMES = {
     "stations": "najwięcej stacji w dobie", "frames": "najwięcej ramek w dobie", "km": "najdłuższa trasa (km)",
     "ear": "najwięcej stacji przez jeden iGate", "dx_2m": "najdalszy odbiór na 2 m (km)",
-    "dx_lora": "najdalszy odbiór na LoRa (km)", "cold": "najniższa temperatura", "hot": "najwyższa temperatura",
+    "dx_lora": "najdalszy odbiór na LoRa (km)", "dx_uhf": "najdalszy odbiór na 70 cm FM (km)", "cold": "najniższa temperatura", "hot": "najwyższa temperatura",
     "gust": "najsilniejszy poryw",
 }
 
@@ -308,17 +310,23 @@ def _opener(picker: Picker, key: str) -> str:
     return picker.pick("open")
 
 
-MULTI_NAMES = {"2m": "2 m", "lora": "LoRa", "net": "internet"}
+MULTI_NAMES = {"2m": "2 m", "lora": "LoRa", "uhf": "70 cm FM", "net": "internet"}
 
 
 def _multi_parts(combos: dict[str, Any]) -> str:
-    """ "2 m + LoRa: 6, 2 m + internet: 2, wszystkie trzy: 1" (the order of the systems, then all three)."""
-    order = ("2m+lora", "2m+net", "lora+net", "2m+lora+net")
+    """ "2 m + LoRa: 6, 2 m + internet: 2, 2 m + LoRa + internet: 1" (pairs first, in the order of the systems).
+    Since 70 cm FM came (2026-12-29) there are four systems, so three of them are named, no longer "wszystkie trzy"."""
+    from app.services.aprs_journal.stats import SYSTEMS
+
+    def order(combo: str) -> tuple[int, list[int]]:
+        names = combo.split("+")
+        return len(names), [SYSTEMS.index(name) if name in SYSTEMS else len(SYSTEMS) for name in names]
+
     parts = []
-    for combo in order:
-        if combos.get(combo):
-            name = "wszystkie trzy" if combo == "2m+lora+net" else " + ".join(MULTI_NAMES[s] for s in combo.split("+"))
-            parts.append(f"{name}: {num(combos[combo])}")
+    for combo in sorted((c for c in combos if combos.get(c)), key=order):
+        name = "wszystkie cztery" if len(combo.split("+")) == len(SYSTEMS) else \
+            " + ".join(MULTI_NAMES.get(s, s) for s in combo.split("+"))
+        parts.append(f"{name}: {num(combos[combo])}")
     return ", ".join(parts)
 
 
@@ -336,7 +344,7 @@ def _traffic(stats: dict[str, Any], picker: Picker) -> list[str]:
     coverage = stats.get("coverage") or {}
     if float(coverage.get("share") or 0) < 0.9:
         lines.append(picker.pick("coverage", gap=f"{num(float(coverage.get('gap_h') or 0))} h"))
-    for system in ("2m", "lora", "net"):
+    for system in ("2m", "lora", "uhf", "net"):
         part = totals.get(system) or {}
         if not part.get("stations"):
             continue
@@ -653,6 +661,13 @@ def _anomalies(stats: dict[str, Any], picker: Picker) -> list[str]:
             + (f", wilgotność {num(item['rh'])}% przy {num(item['rh_around'])}%" if item.get("rh") is not None else "")
             + ")" for item in weather["indoor"])
         lines.append(line(picker.pick("an_indoor", items=items), picker.comment("c_indoor", 0.4)))
+    for in_sun in (True, False):  # readings 8 C or more above the stations around: not counted (2026-12-01)
+        found = [item for item in weather.get("sunny") or [] if bool(item.get("sun", True)) == in_sun]
+        if found:
+            items = ", ".join(f"{item['call']} (do {temperature(float(item['excess']))} cieplej niż sąsiedzi)"
+                              for item in found)
+            lines.append(line(picker.pick("an_sunny" if in_sun else "an_warm_odd", items=items),
+                              picker.comment("c_sunny", 0.5) if in_sun else ""))
     if anomalies.get("long_paths"):
         items = ", ".join(f"{item['call']} ({count(item['hops'], 'skok')})" for item in anomalies["long_paths"])
         more = int(anomalies.get("long_paths_count") or 0) - len(anomalies["long_paths"])
@@ -721,6 +736,7 @@ def _messages(stats: dict[str, Any], picker: Picker) -> list[str]:
 LEAD_CHANGE = 0.2  # stations or frames this much up or down against yesterday or a week ago
 LEAD_CORRUPT_FRAMES = 3
 LEAD_WIND_MS = 15.0
+LEAD_WIND_STATIONS = 3  # wind is a topic when this many stations had such gusts, not one mountain top (2026-12-04)
 LEAD_FROST_C = -10.0
 
 
@@ -730,20 +746,66 @@ def _stations_of(totals: dict[str, Any], system: str) -> int | None:
     return int(value) if isinstance(value, (int, float)) else None
 
 
-def _lead(stats: dict[str, Any], picker: Picker) -> list[str]:
-    """The topic of the day (the user, 2026-11-25): the one fact that stands out most from the norm, in a fixed order
-    of importance - automated journalism ranks the facts by newsworthiness instead of always telling them in the same
-    order. The fact stays in its own section too: the topic is the headline, the details follow below."""
+LEAD_DX_KM = 150  # a direct reception this far is a topic
+LEAD_ROUTE_KM = 200  # ... and a mobile station's route this long
+LEAD_TEMP_C = 5.0  # the mean of the day this much warmer or colder than yesterday
+LEAD_REPEATS = 100  # identical frames again and again: the talker topic names the station that repeats
+LEAD_SLOT_KIND = {"lead_record": "record", "lead_battery": "battery", "lead_up": "traffic", "lead_down": "traffic",
+                  "lead_lora_ahead": "leader", "lead_2m_ahead": "leader", "lead_corrupt": "corrupt",
+                  "lead_dual": "dual", "lead_snow": "snow", "lead_imgw": "imgw", "lead_wind": "wind",
+                  "lead_frost": "frost", "lead_warm": "temp", "lead_cold": "temp", "lead_dx": "dx",
+                  "lead_route": "route", "lead_talker": "talker", "lead_repeats": "talker", "lead_calm": "calm"}
+# The topic of a record, for the rotation (2026-12-04: a gust record on 02.12 and wind again on 03.12).
+RECORD_KIND = {"stations": "traffic", "frames": "traffic", "km": "route", "dx_2m": "dx", "dx_lora": "dx", "dx_uhf": "dx",
+               "cold": "frost", "hot": "temp", "gust": "wind"}
+WARNING_LEVEL_RE = re.compile(r"(?i)\bst(?:\.|opie[nń]|opnia)?\s*([1-3])\b")
+
+
+def lead_kind_of(text: str) -> str:
+    """The kind of an older report's topic (written before the kinds were stored), by the start of its phrase."""
+    for slot, kind in LEAD_SLOT_KIND.items():
+        for template in PHRASES.get(slot, []):
+            head = template.lstrip("~").split("{", 1)[0].strip()
+            if len(head) >= 6 and str(text).startswith(head):
+                return kind
+    return ""
+
+
+def record_kind_of(text: str) -> str:
+    """The topic a record of an older report was about, by the record's name in its text ("record" if none)."""
+    for what, name in RECORD_NAMES.items():
+        if name in str(text):
+            return RECORD_KIND.get(what, "record")
+    return "record"
+
+
+def warning_level(text: str) -> int:
+    match = WARNING_LEVEL_RE.search(str(text or ""))
+    return int(match.group(1)) if match else 1
+
+
+def _lead_candidates(stats: dict[str, Any], picker: Picker) -> list[tuple[str, bool, Any]]:
+    """Every topic the day offers, most important first: (kind, never skipped, how to write it)."""
     totals, compare = stats.get("totals") or {}, stats.get("compare") or {}
     anomalies, weather = stats.get("anomalies") or {}, stats.get("weather") or {}
-    for record in stats.get("records") or []:
+    found: list[tuple[str, bool, Any]] = []
+    for record in (stats.get("records") or [])[:1]:
         value_text, previous_text = _record_values(record)
-        return [picker.pick("lead_record", what=RECORD_NAMES.get(record["what"], record["what"]), value=value_text,
-                            prev=previous_text)]
+        found.append((RECORD_KIND.get(record["what"], "record"), True, lambda r=record, v=value_text, p=previous_text: picker.pick(
+            "lead_record", what=RECORD_NAMES.get(r["what"], r["what"]), value=v, prev=p)))
     infrastructure = [item for item in (stats.get("battery") or {}).get("trend") or [] if item.get("role")]
     if infrastructure:
-        item = infrastructure[0]
-        return [picker.pick("lead_battery", call=_with_role(item), first=volts(item["first"]), last=volts(item["last"]))]
+        found.append(("battery", False, lambda item=infrastructure[0]: picker.pick(
+            "lead_battery", call=_with_role(item), first=volts(item["first"]), last=volts(item["last"]))))
+    snow = weather.get("snow") or {}
+    if snow.get("fell"):  # before the wind and the frost (the user, 2026-11-28)
+        found.append(("snow", True, lambda: picker.pick("lead_snow", h=count(int(snow.get("hours") or 0), "godzina"))))
+    texts = list(((snow.get("warning") or {}).get("texts") or []) if not snow.get("fell") else [])
+    texts += [str(item.get("text") or "") for item in weather.get("warnings") or []]
+    texts = [text for text in texts if text]
+    serious = [text for text in texts if warning_level(text) >= 2]
+    if serious:
+        found.append(("imgw", True, lambda: picker.pick("lead_imgw", text=f"„{serious[0]}”")))
     best = None
     for metric, form in (("stations", "stacja"), ("frames", "ramka")):
         now = totals.get(metric)
@@ -755,30 +817,78 @@ def _lead(stats: dict[str, Any], picker: Picker) -> list[str]:
             if abs(change) >= LEAD_CHANGE and (best is None or abs(change) > abs(best[0])):
                 best = (change, count(now, form), percent_change(now, before), label_text)
     if best is not None:
-        return [picker.pick("lead_up" if best[0] > 0 else "lead_down", what=best[1], change=best[2], when=best[3])]
+        found.append(("traffic", False, lambda: picker.pick("lead_up" if best[0] > 0 else "lead_down", what=best[1],
+                                                           change=best[2], when=best[3])))
     yesterday = compare.get("yesterday") or {}
     lora_now, two_now = _stations_of(totals, "lora"), _stations_of(totals, "2m")
     lora_then, two_then = _stations_of(yesterday, "lora"), _stations_of(yesterday, "2m")
     if lora_now is not None and two_now is not None and lora_then is not None and two_then is not None:
         if lora_now > two_now and lora_then <= two_then:
-            return [picker.pick("lead_lora_ahead", a=num(lora_now), b=num(two_now))]
-        if two_now > lora_now and two_then <= lora_then:
-            return [picker.pick("lead_2m_ahead", a=num(two_now), b=num(lora_now))]
-    for item in anomalies.get("corrupted") or []:
-        if item.get("via") and int(item.get("frames") or 0) >= LEAD_CORRUPT_FRAMES:
-            return [picker.pick("lead_corrupt", via=item["via"], n=count(item["frames"], "ramka"))]
+            found.append(("leader", False, lambda: picker.pick("lead_lora_ahead", a=num(lora_now), b=num(two_now))))
+        elif two_now > lora_now and two_then <= lora_then:
+            found.append(("leader", False, lambda: picker.pick("lead_2m_ahead", a=num(two_now), b=num(lora_now))))
+    corrupted = [item for item in anomalies.get("corrupted") or []
+                 if item.get("via") and int(item.get("frames") or 0) >= LEAD_CORRUPT_FRAMES]
+    if corrupted:
+        found.append(("corrupt", False, lambda item=corrupted[0]: picker.pick("lead_corrupt", via=item["via"],
+                                                                             n=count(item["frames"], "ramka"))))
     if anomalies.get("dual"):
-        return [picker.pick("lead_dual", calls=calls_list(anomalies["dual"]))]
-    snow = weather.get("snow") or {}
-    if snow.get("fell"):  # before the wind and the frost (the user, 2026-11-28)
-        return [picker.pick("lead_snow", h=count(int(snow.get("hours") or 0), "godzina"))]
-    if weather.get("gust") and float(weather["gust"]["ms"]) >= LEAD_WIND_MS:
-        return [picker.pick("lead_wind", g=timed(gust(float(weather["gust"]["ms"])), weather["gust"].get("at")),
-                            call=weather["gust"]["call"])]
+        found.append(("dual", False, lambda: picker.pick("lead_dual", calls=calls_list(anomalies["dual"]))))
+    windy = weather.get("windy")  # None: a report from before 2026-12-04 (the gust alone decided)
+    if weather.get("gust") and float(weather["gust"]["ms"]) >= LEAD_WIND_MS \
+            and (windy is None or len(windy) >= LEAD_WIND_STATIONS):
+        found.append(("wind", False, lambda: picker.pick(
+            "lead_wind", g=timed(gust(float(weather["gust"]["ms"])), weather["gust"].get("at")),
+            call=weather["gust"]["call"])))
     if weather.get("cold") and float(weather["cold"]["t"]) <= LEAD_FROST_C:
-        return [picker.pick("lead_frost", t=timed(temperature(float(weather["cold"]["t"])), weather["cold"].get("at")),
-                            call=weather["cold"]["call"])]
-    return [picker.pick("lead_calm")]
+        found.append(("frost", False, lambda: picker.pick(
+            "lead_frost", t=timed(temperature(float(weather["cold"]["t"])), weather["cold"].get("at")),
+            call=weather["cold"]["call"])))
+    if texts and not serious:
+        found.append(("imgw", False, lambda: picker.pick("lead_imgw", text=f"„{texts[0]}”")))
+    avg, avg_prev = (weather.get("avg") or {}).get("t"), stats.get("avg_prev")
+    if avg is not None and avg_prev is not None and abs(float(avg) - float(avg_prev)) >= LEAD_TEMP_C:
+        difference = float(avg) - float(avg_prev)
+        found.append(("temp", False, lambda: picker.pick("lead_warm" if difference > 0 else "lead_cold",
+                                                        t=temperature(float(avg)), d=temperature(abs(difference)))))
+    far = max(((system, item) for system, item in (stats.get("dx") or {}).items()), key=lambda pair: pair[1]["km"],
+              default=None)
+    if far and int(far[1]["km"]) >= LEAD_DX_KM:
+        found.append(("dx", False, lambda system=far[0], item=far[1]: picker.pick(
+            "lead_dx", call=item["call"], hearer=item["hearer"], km=num(item["km"]),
+            sys=SYSTEM_NAMES.get(system, (system, system))[1])))
+    route = ((stats.get("km") or {}).get("top") or [None])[0]
+    if route and int(route["km"]) >= LEAD_ROUTE_KM:
+        found.append(("route", False, lambda route=route: picker.pick("lead_route", call=route["call"],
+                                                                     km=num(route["km"]))))
+    talk = stats.get("talk") or {}
+    repeating = [item for item in talk.get("too_much") or [] if int(item.get("repeats") or 0) >= LEAD_REPEATS]
+    if repeating:
+        found.append(("talker", False, lambda item=max(repeating, key=lambda entry: int(entry.get("repeats") or 0)):
+                      picker.pick("lead_repeats", call=item["call"], reps=count(int(item["repeats"]), "powtorka"))))
+    elif talk.get("talkers"):
+        found.append(("talker", False, lambda top=talk["talkers"][0]: picker.pick(
+            "lead_talker", call=top["call"], fr=count(top["frames"], "ramka"))))
+    return found
+
+
+def _lead(stats: dict[str, Any], picker: Picker) -> tuple[list[str], str]:
+    """The topic of the day (the user, 2026-11-25): the fact that stands out most, in an order of importance - and a
+    topic that changes (2026-12-01: four days of wind in a row): a kind used in one of the last 2 reports gives way
+    to the next one, except a record, snow and a serious IMGW warning. Nothing new: the rule loosens to yesterday only,
+    then to anything. The fact stays in its own section too. A record counts as its subject (2026-12-04: a gust record
+    one day, wind the next): a gust record blocks wind the next 2 days."""
+    recent = []
+    for item in stats.get("lead_recent") or []:
+        kind = str(item.get("kind") or lead_kind_of(item.get("text") or ""))
+        recent.append(record_kind_of(item.get("text") or "") if kind == "record" else kind)
+    candidates = _lead_candidates(stats, picker)
+    for blocked in (set(recent[:2]), set(recent[:1]), set()):
+        blocked.discard("")
+        for kind, always, write in candidates:
+            if always or kind not in blocked:
+                return [write()], kind
+    return [picker.pick("lead_calm")], "calm"
 
 
 def _clean(sections: list[tuple[str, list[str]]]) -> tuple[list[tuple[str, list[str]]], int]:
@@ -800,8 +910,11 @@ def _clean(sections: list[tuple[str, list[str]]]) -> tuple[list[tuple[str, list[
 
 
 def compose_daily(stats: dict[str, Any], picker: Picker) -> dict[str, Any]:
+    """The report: the topic of the day, then every section (one list - the summary + details of 2026-12-01 removed
+    by the user on 2026-12-02); the topic's kind is kept for the rotation."""
     key = stats["period"]
-    lead = ("t_lead", _lead(stats, picker))
+    lead_lines, lead_kind = _lead(stats, picker)
+    lead = ("t_lead", lead_lines)
     traffic = ("t_traffic", _traffic(stats, picker))
     first_group = picker.shuffle([("t_people", _people(stats, picker)), ("t_records", _records(stats, picker)),
                                   ("t_ears", _ears(stats, picker))])
@@ -819,12 +932,12 @@ def compose_daily(stats: dict[str, Any], picker: Picker) -> dict[str, Any]:
     opener, closer = _opener(picker, key), picker.pick("close")
     return {"title": "Dziennik APRS · Śląsk", "subtitle": subtitle, "opener": opener if not banned(opener) else "",
             "sections": sections, "closer": closer if not banned(closer) else "", "dropped": dropped,
-            "charts": _daily_charts(stats), "charts_after": traffic_title}
+            "charts": _daily_charts(stats), "charts_after": traffic_title, "lead_kind": lead_kind}
 
 
 # ------------------------------------------------------------------------------------------------ charts
 CHART_TITLES = {
-    "trend": "Stacje dziennie: 2 m i LoRa (doby słuchane w pełni)",
+    "trend": "Stacje dziennie: 2 m, LoRa i 70 cm FM (doby słuchane w pełni)",
     "share": "Gdzie dziś nadają stacje (każda raz, według głównego systemu)",
     "hourly": "Ruch w ciągu doby: ramki w każdej godzinie (cała sieć)",
     "month_days": "Stacje dzień po dniu",
@@ -855,7 +968,7 @@ def compose_monthly(stats: dict[str, Any], picker: Picker) -> dict[str, Any]:
     totals = stats.get("totals") or {}
     if totals:
         lines = []
-        for system in ("2m", "lora", "net"):
+        for system in ("2m", "lora", "uhf", "net"):
             part = totals.get(system) or {}
             if part.get("stations"):
                 lines.append(picker.pick("m_sys", sys=SYSTEM_NAMES[system][0], st=count(part["stations"], "stacja"),
@@ -996,16 +1109,19 @@ def _chart_block(chart: dict[str, Any], mode: str, theme: dict[str, Any], muted:
 
 def render_html(report: dict[str, Any], *, dark: bool = False, page: bool = True, accent: str | None = None,
                 muted: str | None = None, charts: str | None = "auto", links: bool | str = False,
-                surface: str | None = None, ink: str | None = None) -> str:
+                surface: str | None = None, ink: str | None = None, heading_size: str = "1.15em") -> str:
     """A self-contained page or, with page=False, a fragment in the given colours (the app's window, the web
     page): headings, bullet lists and the charts. charts: "svg" (inline SVG), "img" (images the window draws
     itself, src journal-chart:<id>) or None; links: True = callsigns as station: links (the window), an address
-    with {call} = links there (the web page: aprs.fi); surface / ink: the background and text colour of the charts."""
+    with {call} = links there (the web page: aprs.fi); surface / ink: the background and text colour of the charts.
+    The section headings: white in the dark look, the text colour in the light one, bold, heading_size (the window
+    passes points - Qt has no em); blue is for the links only (the user, 2026-12-02)."""
     from app.services.aprs_journal import charts as chart_svg
 
     text, muted_default, accent_default, background = ("#e6edf3", "#9aa7b4", "#58a6ff", "#0d1117") if dark else \
         ("#1f2328", "#59636e", "#0969da", "#ffffff")
     muted, accent = muted or muted_default, accent or accent_default
+    heading = "#ffffff" if dark else (ink or text)
     href = links if isinstance(links, str) else STATION_LINK
     mode = ("svg" if page else None) if charts == "auto" else charts
     chart_theme = chart_svg.theme(dark, surface=surface, text=ink, muted=muted if (surface or ink) else None)
@@ -1015,7 +1131,8 @@ def render_html(report: dict[str, Any], *, dark: bool = False, page: bool = True
     if report.get("opener"):
         body.append(f"<p style='margin:6px 0 4px 0'><i>{html.escape(report['opener'])}</i></p>")
     for title, lines in report["sections"]:
-        body.append(f"<h3 style='color:{accent};margin:12px 0 4px 0'>{html.escape(title)}</h3>")
+        body.append(f"<h3 style='color:{heading};font-weight:700;font-size:{heading_size};margin:12px 0 4px 0'>"
+                    f"{html.escape(title)}</h3>")
         body.append("<ul style='margin:0 0 0 18px;padding:0'>" +
                     "".join(f"<li style='margin:2px 0'>{linked(item, accent, href) if links else html.escape(item)}</li>"
                             for item in lines) + "</ul>")

@@ -450,6 +450,11 @@ class MainWindow(QMainWindow):
         self._chrome_timer = QTimer(self)
         self._chrome_timer.timeout.connect(self._chrome_loader.request)
         self._chrome_timer.start(5000)
+        # The journal icon follows a report read elsewhere too (2026-12-13, the user: read on the WS panel - dark here as
+        # well): the panel writes the read state into this settings file; re-read every 3 s (2026-12-15, was 10 s).
+        self._journal_timer = QTimer(self)
+        self._journal_timer.timeout.connect(self._sync_journal_badge)
+        self._journal_timer.start(3_000)
 
         from app.desktop.alerts_watcher import AlertWatcher
 
@@ -754,12 +759,27 @@ class MainWindow(QMainWindow):
             tooltip = t("APRS journal")
         self.sidebar.set_journal_new(new_daily or new_monthly, tooltip)
 
+    def _sync_journal_badge(self) -> None:
+        """The settings file again (another program may have marked the reports read), then the icon."""
+        qsettings = self.context.qsettings
+        if qsettings is not None:
+            qsettings.sync()
+        self._refresh_journal_badge()
+
     def _on_journal_written(self, kind: str, key: str) -> None:
         import time
 
         from app.services.aprs_journal import periods
 
         self._refresh_journal_badge()
+        # An open journal window: the new report reachable with its arrow at once (2026-12-15).
+        from app.desktop.widgets import aprs_journal
+
+        for dialog in list(aprs_journal._OPEN):
+            try:
+                dialog.reload_keys()
+            except RuntimeError:  # its Qt object already gone
+                pass
         if self.tray is None:
             return
         if kind == "daily":

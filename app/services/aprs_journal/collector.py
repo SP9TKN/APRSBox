@@ -7,6 +7,9 @@ The station keeps frames for 6 hours only, so every few minutes the journal read
   journal_link_period     who heard whom: iGates (gated), digipeaters (repeated), receivers (heard directly)
   journal_period_meta     the period as a whole: frames read, listening coverage, quiet spells
   journal_telemetry_def   PARM/UNIT/EQNS of stations, to read the battery voltage out of their telemetry
+  journal_station_path    the hop counts a station's frames carry when nobody has touched them (SP3-2, WIDE2-2):
+                          a frame with a lower count and no digipeater's mark went through a digipeater that does
+                          not sign - it is no direct reception
 
 Only reads: nothing is sent anywhere. Positions and times stay internal (kilometres, gaps, jumps are counted from
 them) and are removed once the period's report is written.
@@ -25,7 +28,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from app.db import _set_app_setting_on_connection, fetch_all, fetch_one, get_app_setting, get_connection, utc_now
-from app.services.aprs_journal import periods
+from app.services.aprs_journal import periods, uhf
 from app.services.aprs_journal.area import distance_km, in_silesia, valid_position
 
 CURSOR_FRAMES = "journal.cursor.traffic_frames"
@@ -58,6 +61,17 @@ AIR_SYMBOLS = frozenset({"/^", "\\^", "/'", "/O", "\\O", "/g", "/X"})
 ALIAS_RE = re.compile(r"^(?:WIDE\d?(?:-\d)?|TRACE\d?(?:-\d)?|RELAY|ECHO|GATE|NOGATE|RFONLY|TCPIP|TCPXX|LOCAL|IGATE|"
                       r"WX|TEMP\d?(?:-\d)?|qA[A-Za-z])$", re.IGNORECASE)
 WIDE_RE = re.compile(r"^(?:WIDE|TRACE)(\d)(?:-(\d))?$", re.IGNORECASE)
+# A path alias with a hop count: WIDE2-2, SP3-2, TRACE3-1 - letters and at most one digit before the count, so never
+# a callsign (a callsign has letters after its digit: SR9NFB-1).
+HOP_ALIAS_RE = re.compile(r"^([A-Z]+\d?)-([1-7])$")
+# WIDEn-N and TRACEn-N digipeaters sign the frame (New-N); some stations also send WIDE2-2 and WIDE2-1 in turn
+# (SP9INZ-10). The regional aliases (SP3-2) are what some digipeaters pass on without signing: SR7BKI reached SP9DLM's
+# receive page as "RF" with SP3-2, SP3-1 and - the same frame 2 s later - SP3* (2026-12-21). Only those are judged.
+TRACED_STEM_RE = re.compile(r"^(?:WIDE|TRACE)\d$")
+# The hop counts a station sends are remembered this long (2026-12-28): far stations, the ones a distance record is
+# about, are heard seldom; a station that lowers its count for good is judged by the new count after this time.
+PATH_KEEP_DAYS = 90
+PATH_STEMS_MAX = 6
 Q_RE = re.compile(r"^qA[A-Za-z]$")
 BATTERY_RE = re.compile(r"(?i)(?:\bsolar\s*)?(?:\bbat(?:t|tery|teria|terie)?|\bvbat|\bakku|\bubat|\bu\s?bat|"
                         r"\bnapi[eę]cie)\s*[:=]?\s*(\d{1,2}(?:[.,]\d{1,3})?)\s*v(?![a-z])")
@@ -119,7 +133,72 @@ def split_path(path: str) -> dict[str, Any]:
         if match and match.group(2) is not None and not element.endswith("*"):
             remaining += int(match.group(2))
     return {"used": used, "igate": igate if gated else "", "gated": gated, "internet": internet,
-            "direct": last_used < 0, "hops": 0 if internet else len(used) + remaining, "relay": relay}
+            "direct": last_used < 0, "hops": 0 if internet else len(used) + remaining, "relay": relay,
+            "rf": rf}
+
+
+def _hop_alias(element: str) -> tuple[str, int] | None:
+    match = HOP_ALIAS_RE.match(str(element or "").strip().upper())
+    if not match or TRACED_STEM_RE.match(match.group(1)):
+        return None
+    return match.group(1), int(match.group(2))
+
+
+def hop_counts(elements: Iterable[str]) -> dict[str, int]:
+    """The regional hop counts still in a path, per alias: "SP3-2" -> {"SP3": 2}; used elements (with "*") and the
+    signing WIDE/TRACE aliases do not count."""
+    counts: dict[str, int] = {}
+    for element in elements:
+        if str(element or "").strip().endswith("*"):
+            continue
+        alias = _hop_alias(element)
+        if alias:
+            counts[alias[0]] = max(counts.get(alias[0], 0), alias[1])
+    return counts
+
+
+def first_hop(elements: Iterable[str]) -> tuple[str, int] | None:
+    """The regional alias a digipeater would take next - the first element not used yet (a digipeater always works
+    on that one, so only it can have lost a hop unsigned): "SP3-1" -> ("SP3", 1); "WIDE1-1,SP3-1" -> None."""
+    for element in elements:
+        text = str(element or "").strip()
+        if text and not text.endswith("*"):
+            return _hop_alias(text)
+    return None
+
+
+def _path_fresh_from(period: str) -> str:
+    return periods.shift(period, -PATH_KEEP_DAYS)
+
+
+def hidden_hop(memory: dict[str, Any], first: tuple[str, int] | None, period: str) -> bool:
+    """A frame with no digipeater's mark whose next regional alias has a lower hop count than the station sends
+    when nobody has touched its frames: a digipeater passed it on without signing (2026-12-28: SR5NWR sends SP3-2,
+    SP9DLM's receive page showed it once as "RF" with SP3-1 - it would have been a false 334 km direct reception)."""
+    if first is None:
+        return False
+    stem, count = first
+    since = _path_fresh_from(period)
+    sent = [int(value) for value, seen in (memory.get(stem) or {}).items() if str(seen) >= since]
+    return bool(sent) and count < max(sent)
+
+
+def learn_path(memory: dict[str, Any], counts: dict[str, int], period: str) -> bool:
+    """Remember the hop counts of a frame nobody signed (per alias: count -> the last period it was seen).
+    Returns whether anything changed."""
+    changed = False
+    since = _path_fresh_from(period)
+    for stem, count in counts.items():
+        if stem not in memory and len(memory) >= PATH_STEMS_MAX:
+            continue
+        seen = memory.setdefault(stem, {})
+        if str(seen.get(str(count), "")) < period:
+            seen[str(count)] = period
+            changed = True
+        for value in [value for value, last in seen.items() if str(last) < since]:
+            seen.pop(value)
+            changed = True
+    return changed
 
 
 def injected_by(path: str) -> str | None:
@@ -258,6 +337,11 @@ class _Batch:
         self.meta: dict[str, dict[str, Any]] = {}
         self.telemetry: dict[str, dict[str, Any]] = {}
         self.telemetry_dirty: set[str] = set()
+        self.paths: dict[str, dict[str, Any]] = {}
+        self.paths_dirty: set[str] = set()
+        # 70 cm FM gateways and their 2 m digipeaters (bramki-70cm.txt, 2026-12-29).
+        listed = uhf.load()
+        self.uhf_gateways, self.crossband = listed.gateways, listed.crossband
         self.dirty: set[tuple[str, str]] = set()
         self.fresh: set[str] = set()  # periods with no meta yet: their hourly counts may start at the beginning
 
@@ -313,6 +397,30 @@ class _Batch:
                 self.telemetry[call] = {}
         return self.telemetry[call]
 
+    def station_paths(self, call: str) -> dict[str, Any]:
+        if call not in self.paths:
+            row = fetch_one("SELECT data_json FROM journal_station_path WHERE call = ?", (call,))
+            try:
+                self.paths[call] = json.loads(row["data_json"]) if row is not None else {}
+            except ValueError:
+                self.paths[call] = {}
+        return self.paths[call]
+
+    def direct(self, period: str, call: str, signed: bool, elements: Iterable[str]) -> bool:
+        """Heard straight from the station: no digipeater signed the frame and its next regional alias has no lower
+        hop count than the station sends. A frame nobody signed teaches the station's counts (after it was judged)."""
+        if signed:
+            return False
+        elements = list(elements)
+        counts = hop_counts(elements)
+        if not counts:
+            return True
+        memory = self.station_paths(call)
+        hidden = hidden_hop(memory, first_hop(elements), period)
+        if learn_path(memory, counts, period):
+            self.paths_dirty.add(call)
+        return not hidden
+
     def link(self, period: str, hearer: str, kind: str, call: str, *, direct: bool = False) -> None:
         if not hearer or not call or hearer == call:
             return
@@ -354,10 +462,16 @@ class _Batch:
                     "INSERT INTO journal_telemetry_def(call, data_json, updated_at) VALUES (?, ?, ?) "
                     "ON CONFLICT(call) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at",
                     (call, json.dumps(self.telemetry[call], separators=(",", ":"), sort_keys=True), now))
+            for call in self.paths_dirty:
+                connection.execute(
+                    "INSERT INTO journal_station_path(call, data_json, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(call) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at",
+                    (call, json.dumps(self.paths[call], separators=(",", ":"), sort_keys=True), now))
             _set_app_setting_on_connection(connection, cursor_key, str(cursor_value))
         self.links.clear()
         self.dirty.clear()
         self.telemetry_dirty.clear()
+        self.paths_dirty.clear()
 
 
 # ------------------------------------------------------------------------------------------------ per frame
@@ -808,7 +922,8 @@ def _process_frame(batch: _Batch, row: Any, own: str) -> None:
             if source_kind == "rf":
                 batch.link(period, own, "digi", call)
             else:
-                batch.link(period, own, "igate", call, direct=path["direct"])
+                batch.link(period, own, "igate", call,
+                           direct=batch.direct(period, call, not path["direct"], path["rf"]))
             return
         counted = not _dedupe(call, info, moment)
         data = _station_frame(batch, period, call, parsed, moment, counted=counted, via=own)
@@ -826,21 +941,32 @@ def _process_frame(batch: _Batch, row: Any, own: str) -> None:
     data = _station_frame(batch, period, call, parsed, moment, counted=counted, via=via)
     for digi in path["used"]:
         batch.link(period, digi, "digi", call)
+    # The first digipeater is the 2 m side of a 70 cm gateway: maybe a copy of a 70 cm frame (2026-12-29). Counted
+    # here, the numbers decide later - it leaves 2 m only for a station that 70 cm gateway heard in the period.
+    crossband = bool(path["used"]) and path["used"][0] in batch.crossband
     if source_kind == "rf" and band:
         _bump(data, "rf2m" if band == "2m" else "rflora")
         if band == "lora":
             data["lora"] = 1
-        if path["direct"]:
+        if band == "2m" and crossband:
+            _bump(data, "x70")
+        if batch.direct(period, call, not path["direct"], path["rf"]):
             _bump(data, "odir")
             batch.link(period, own, "rxd", call, direct=True)
         _quiet(batch, period, band, moment)
     elif path["gated"]:
         _bump(data, "isrf")
-        batch.link(period, path["igate"], "igate", call, direct=path["direct"])
+        if crossband:
+            _bump(data, "x70")
+        batch.link(period, path["igate"], "igate", call,
+                   direct=batch.direct(period, call, not path["direct"], path["rf"]))
         igate_row = batch.peek(period, path["igate"])
         if igate_row is not None and igate_row.get("rlat") is not None and \
                 in_silesia(igate_row["rlat"], igate_row["rlon"]):
-            system = "lora" if (data.get("lora") or "lora" in str(igate_row.get("dev") or "").lower()) else "2m"
+            if path["igate"] in batch.uhf_gateways:
+                system = "uhf"
+            else:
+                system = "lora" if (data.get("lora") or "lora" in str(igate_row.get("dev") or "").lower()) else "2m"
             _quiet(batch, period, system, moment)
     elif row["interface_id"] is None and "cwop" in str(row["source"] or "").lower():
         _bump(data, "cwop")
@@ -923,7 +1049,7 @@ def _collect_remote(max_batches: int) -> int:
         cursor = int(stored)
     total = 0
     for _ in range(max_batches):
-        rows = fetch_all("SELECT id, receiver, channel, heard_at, call, via, device FROM remote_heard "
+        rows = fetch_all("SELECT id, receiver, channel, heard_at, call, via, wide, device FROM remote_heard "
                          "WHERE id > ? ORDER BY id LIMIT ?", (cursor, BATCH_ROWS))
         if not rows:
             break
@@ -952,10 +1078,17 @@ def _collect_remote(max_batches: int) -> int:
             via = str(row["via"] or "").strip().upper()
             receiver = normalize_call(row["receiver"])
             if via in ("", "RF"):
-                _bump(data, "rdir")
-                batch.link(period, receiver, "rxd", call, direct=True)
+                # "RF" means no digipeater signed. The rest of the path still tells about one that did not sign: a
+                # used alias (SP3*) or a hop count lower than the station sends (SP3-1 from SR5NWR, 2026-12-28).
+                rest = [part.strip() for part in str(row["wide"] or "").split(",") if part.strip()]
+                if batch.direct(period, call, any(part.endswith("*") for part in rest), rest):
+                    _bump(data, "rdir")
+                    batch.link(period, receiver, "rxd", call, direct=True)
             else:
-                for digi in (normalize_call(part) for part in via.split(",")):
+                digis = [normalize_call(part) for part in via.split(",")]
+                if system == "2m" and digis and digis[0] in batch.crossband:
+                    _bump(data, "x70")  # maybe a 70 cm frame sent on 2 m (2026-12-29)
+                for digi in digis:
                     if digi and not ALIAS_RE.match(digi):
                         batch.link(period, digi, "digi", call)
             device = str(row["device"] or "").strip()
@@ -1041,4 +1174,5 @@ def reset_memory() -> None:
 
 
 __all__ = ["collect", "close_period", "prune", "split_path", "battery_from_comment", "telemetry_battery",
-           "wx_clock_bad", "epoch_of", "base_call", "normalize_call", "callsign_km", "own_call", "FIXED_SPREAD_KM"]
+           "wx_clock_bad", "epoch_of", "base_call", "normalize_call", "callsign_km", "own_call", "FIXED_SPREAD_KM",
+           "hop_counts", "first_hop", "hidden_hop", "learn_path"]

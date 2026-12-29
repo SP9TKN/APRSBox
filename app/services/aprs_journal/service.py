@@ -98,6 +98,7 @@ def _plain(report: dict[str, Any]) -> dict[str, Any]:
     """The report as JSON-friendly data (sections as lists)."""
     return {"title": report.get("title", ""), "subtitle": report.get("subtitle", ""), "opener": report.get("opener", ""),
             "sections": [[title, list(lines)] for title, lines in report.get("sections") or []],
+            "lead_kind": report.get("lead_kind", ""),
             "closer": report.get("closer", ""), "charts": list(report.get("charts") or []),
             "charts_after": report.get("charts_after", "")}
 

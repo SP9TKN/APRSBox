@@ -549,5 +549,11 @@
   "APRS journal – new report for {day}": "Dziennik APRS – nowy raport za {day}",
   "APRS journal – new monthly summary ({month})": "Dziennik APRS – nowe podsumowanie miesiąca ({month})",
   "The monthly summary ({month}) is ready.": "Podsumowanie miesiąca ({month}) jest gotowe.",
-  "Click to open it.": "Kliknij, aby otworzyć."
+  "Click to open it.": "Kliknij, aby otworzyć.",
+  "Monthly summary (short)": "Pods. miesiąca",
+  "Save the shown report as PDF (A4, light, with charts)": "Zapisz pokazany raport jako PDF (A4, jasny, z wykresami)",
+  "Save the report as PDF": "Zapisz raport jako PDF",
+  "Generating the PDF of the report…": "Tworzę PDF raportu…",
+  "PDF saved: {path} ({pages} pages).": "PDF zapisany: {path} (stron: {pages}).",
+  "Preview now (short)": "Widok teraz"
 }

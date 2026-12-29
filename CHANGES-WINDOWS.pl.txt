@@ -8,6 +8,135 @@ Wcześniejsze zmiany względem oryginału opisuje Lista-zmian.pdf.
 Najnowsze wpisy są na górze.
 
 
+2026-12-29 – Dziennik APRS: czwarty system „70 cm FM (432,500)”
+---------------------------------------------------------------
+
+Co jest nowe:
+  - Nowy plik data\dziennik\bramki-70cm.txt (tworzy się sam, z opisem): bramki APRS na 70 cm FM
+    (432,500 MHz). Wpis w linii: znak bramki 70 cm, po spacji (nieobowiązkowo) znak jej digipeatera
+    na 2 m, który nadaje na 2 m to, co bramka odbierze na 70 cm. Na start: SR9KFZ-2 SR9KFZ
+    (Częstochowa, na prośbę jej operatora).
+  - Stacja, której ramki przekazuje do sieci bramka z listy, liczy się w systemie „70 cm FM”; sama
+    bramka też. Kopie, które digipeater 2 m bramki nadaje na 2 m, nie liczą się do 2 m u stacji
+    słyszanej w tej dobie przez bramkę 70 cm – ani z własnego radia, ani z iGate'ów, ani ze strony
+    odbioru innej stacji. Stacja nadająca naprawdę na obu pasmach zostaje też na 2 m.
+  - Bramka mieszana – 70 cm i 2 m (albo LoRa) pod jednym znakiem – to wpis „mieszana ZNAK”; na
+    start SP9WPN-11, SP9ARL i SP9SKP-10. Z jej ramki nie wiadomo, z którego pasma przyszła, więc
+    liczy się do 70 cm FM tylko u stacji „tylko na 70 cm”: w ostatnich 30 dobach słyszała ją
+    bramka 70 cm, a nikt inny nie odebrał jej bezpośrednio. U pozostałych stacji to zwykły iGate.
+  - Raport: linia 70 cm FM w części o ruchu w sieci (z porównaniem z wczoraj i z tygodniem), DX na
+    70 cm FM, także w podsumowaniu miesiąca. „Jedna stacja z różnymi SSID w kilku systemach”
+    nazywa pary i trójki wprost (np. „2 m + 70 cm FM: 1”, „2 m + LoRa + internet: 4”) zamiast
+    „wszystkie trzy”.
+  - Wykresy: 70 cm FM ma kolor żółty (czwarty sprawdzony kolor aplikacji, rysowany po internecie).
+    Na wykresie „Stacje dziennie” linia 70 cm zaczyna się od dnia, od którego jest liczona; podpisy
+    pod paskiem „Gdzie dziś nadają stacje” przechodzą do drugiej linii, gdy się nie mieszczą.
+  - Raporty zapisane wcześniej zostają bez zmian.
+
+
+2026-12-28 – Dziennik APRS: odbiór przez niepodpisujący digipeater to nie odbiór bezpośredni
+--------------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Część digipeaterów przekazuje aliasy regionalne SPn-N bez podpisu – tylko zmniejsza licznik
+    (SP3-2 → SP3-1). Taka ramka wyglądała jak odbiór bezpośredni i mogła dać fałszywy „DX doby”
+    albo rekord odległości.
+  - Dziennik pamięta, z jakimi licznikami aliasów SPn stacja nadaje ramki, których nikt nie ruszał
+    (90 dni, nowa tabela journal_station_path). Ramka bez podpisu, której następny alias SPn ma
+    licznik niższy niż najwyższy nadawany przez stację, nie jest odbiorem bezpośrednim – we własnym
+    radiu, w iGate'ach i na stronie odbioru innej stacji. Na tej stronie „RF” z użytym aliasem
+    (SP3*) też nie jest odbiorem bezpośrednim.
+  - Aliasy WIDEn-N nie są oceniane: te digipeatery się podpisują, a niektóre stacje nadają na
+    zmianę WIDE2-2 i WIDE2-1.
+
+
+2026-12-28 – Dziennik APRS: „Jedna stacja z różnymi SSID w kilku systemach”
+---------------------------------------------------------------------------
+
+Co jest nowe:
+  - Linia o znaku nadającym w kilku systemach nazywa się „Jedna stacja z różnymi SSID w kilku
+    systemach: …” albo „Jedna stacja, różne SSID, kilka systemów: …” (było „Ten sam znak w kilku
+    systemach” / „Jeden znak, kilka systemów” – myląco, bo SSID jest częścią znaku). Liczenie bez
+    zmian.
+
+
+2026-12-15 – Dziennik APRS: przeczytany raport gasi ikonę wszędzie
+------------------------------------------------------------------
+
+Co jest nowe:
+  - Wyświetlenie w oknie dziennika zapisanego raportu, który jest najnowszy w swoim rodzaju
+    (dobowy / podsumowanie miesiąca), od razu zapisuje go jako przeczytany (config\desktop.ini,
+    [journal] read_daily / read_monthly). Wcześniej liczyło się tylko otwarcie okna. Obejrzenie
+    starszego raportu niczego nie zmienia.
+  - Nowy raport zapisany przy otwartym oknie: lista raportów w oknie odświeża się od razu.
+  - APRSBox co 3 s czyta plik ustawień od nowa (QSettings.sync()): raport oznaczony jako
+    przeczytany przez inny program (np. serwer panelu WS) gasi ikonę także tutaj.
+
+
+2026-12-11 – Baza danych: błąd „SQL statements in progress” – przyczyna i poprawka
+----------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Rzadki błąd „cannot commit transaction / cannot open savepoint – SQL statements in progress”
+    (gubił pojedynczą ramkę DIGI Flow albo aktualizację stanu iGate) miał przyczynę w connect()
+    (app\db.py): „PRAGMA journal_mode = WAL” zwraca wiersz i dla SQLite jest poleceniem
+    zapisującym. Dopóki jego kursor żyje, COMMIT i SAVEPOINT na tym połączeniu się nie udają;
+    zdarzało się to, gdy diagnostyka pamięci (memtrace) na chwilę przytrzymała obiekty programu.
+  - connect() od razu odczytuje wynik tego polecenia. Nowy test w tests\test_db_connections.py.
+
+
+2026-12-05 – Dziennik APRS: gęstsza podziałka „Ruch w ciągu doby”
+-----------------------------------------------------------------
+
+Co jest nowe:
+  - Linie siatki tak gęsto, jak się mieszczą (nie bliżej niż 14 px; kroki 1 / 2,5 / 5 × 10^n),
+    liczby przy co drugiej linii, linie bez liczby bledsze; przy ok. 3000 ramek na godzinę linie
+    co 250 i liczby co 500. Skala kończy się tuż nad najwyższym słupkiem. Wykres wyższy z 200 na
+    260 px.
+
+
+2026-12-04 – Dziennik APRS: wiatr nie wraca jako Temat dnia
+-----------------------------------------------------------
+
+Co jest nowe:
+  - Rekord liczy się w rotacji tematów jako swój temat (rekord porywu = wiatr, rekord mrozu =
+    mróz, rekord stacji/ramek = ruch, rekord DX = DX…): dalej zawsze trafia na Temat dnia, ale
+    przez kolejne 2 dni ten temat ustępuje innym.
+  - Wiatr jest Tematem dnia tylko wtedy, gdy poryw od 15 m/s miały co najmniej 3 stacje (jedna
+    górska stacja, na której wieje stale, nie wystarcza). Najsilniejszy poryw zostaje w części
+    pogodowej.
+
+
+2026-12-02 – Dziennik APRS: „Generuj PDF”, przyciski obok siebie, wykresy na całą szerokość
+-------------------------------------------------------------------------------------------
+
+Co jest nowe:
+  - Przycisk „Generuj PDF” obok „Kopiuj”: pokazany raport (dzienny, podsumowanie miesiąca albo
+    podgląd na teraz) jako PDF A4 w jasnych kolorach, z wykresami; znaki są linkami do aprs.fi.
+    Okno zapisu pamięta ostatni folder (za pierwszym razem Dokumenty), po zapisaniu PDF się
+    otwiera. Wykres zawsze stoi pod swoim tytułem.
+  - Przyciski stoją jeden przy drugim (krótsze nazwy „Pods. miesiąca”, „Widok teraz”), okno
+    otwiera się na szerokość tego rzędu. Wykresy w oknie są na całą szerokość tekstu i rysują się
+    na nowo po zmianie rozmiaru okna (pliki HTML i PDF jak dotąd, 640 px).
+  - Strzałki poprzedni / następny raport stoją w miejscu: data jest w polu o stałej szerokości.
+  - Nagłówki działów białe w ciemnym wyglądzie (w kolorze tekstu w jasnym), pogrubione,
+    ok. 1,15× większe; niebieskie są tylko linki.
+
+
+2026-12-01 – Dziennik APRS: Temat dnia się zmienia, termometr w słońcu
+----------------------------------------------------------------------
+
+Co jest nowe:
+  - Temat dnia się zmienia: rodzaj tematu z jednego z 2 ostatnich raportów (wiatr, mróz, ruch,
+    ostrzeżenie…) ustępuje następnemu; zawsze wygrywa tylko rekord, śnieg i ostrzeżenie IMGW 2.
+    lub 3. stopnia. Nowe tematy: ostrzeżenie IMGW z eteru, średnia o 5°C cieplej/zimniej niż
+    wczoraj, DX od 150 km, trasa od 200 km, gaduła / stacja z setką powtórek.
+  - Odczyt temperatury o 8°C lub więcej wyższy od mediany co najmniej 3 stacji w promieniu 40 km
+    (w tej samej godzinie) nie liczy się do średniej ani rekordów, a stacja z takimi odczytami nie
+    jest tego dnia „najcieplejsza” (czujnik bez osłony w słońcu). W „Do sprawdzenia”: „Czujnik
+    nagrzewa się w słońcu: …” albo „Odczyt temperatury nie pasuje do okolicy: …”.
+
+
 2026-11-30 – Dziennik APRS: obserwowane stacje z pliku, powitanie o 21:00
 -------------------------------------------------------------------------
 

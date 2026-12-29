@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -56,3 +57,32 @@ def test_another_runtime_root_gets_its_directories(tmp_path: Path, monkeypatch: 
             monkeypatch.setenv(name, str(root / sub))
         db.connect().close()
         assert all((root / name).is_dir() for name in ("backups", "config", "data", "logs"))
+
+
+def test_connect_leaves_no_statement_in_progress_while_its_cursors_live(
+    runtime_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # memtrace's gc.get_objects() can hold for a moment the cursors connect() drops. An unread
+    # "PRAGMA journal_mode = WAL" cursor (a writing statement for SQLite) then made COMMIT and SAVEPOINT
+    # fail with "SQL statements in progress" - 46 times between 11-11 and 12-11 on the station.
+    kept: list[sqlite3.Cursor] = []
+
+    class KeepingConnection(sqlite3.Connection):
+        def execute(self, *args: object, **kwargs: object) -> sqlite3.Cursor:
+            cursor = super().execute(*args, **kwargs)  # type: ignore[arg-type]
+            kept.append(cursor)
+            return cursor
+
+    original = sqlite3.connect
+    monkeypatch.setattr(db.sqlite3, "connect", lambda *args, **kwargs: original(*args, factory=KeepingConnection, **kwargs))
+    connection = db.connect()
+    try:
+        assert kept  # the pragmas went through the keeping connection
+        connection.execute("CREATE TABLE probe (x INTEGER)")
+        connection.execute("INSERT INTO probe VALUES (1)")
+        connection.commit()
+        connection.execute("SAVEPOINT probe_point")
+        connection.execute("RELEASE probe_point")
+        assert connection.execute("SELECT COUNT(*) FROM probe").fetchone()[0] == 1
+    finally:
+        connection.close()

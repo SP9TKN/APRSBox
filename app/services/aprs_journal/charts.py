@@ -1,14 +1,15 @@
-"""Charts of the APRS journal as SVG (the user, 2026-11-25): stations a day on 2 m and LoRa, where the stations
-transmit today, the traffic through the day (the whole network), the month day by day and the month as a calendar.
+"""Charts of the APRS journal as SVG (the user, 2026-11-25): stations a day on 2 m and LoRa (and 70 cm FM since
+2026-12-29), where the stations transmit today, the traffic through the day (the whole network), the month day by day
+and the month as a calendar.
 
 Plain SVG strings, no Qt: the background service puts them into the saved HTML page, the window draws the same SVG
 with QSvgRenderer. SVG Tiny 1.2 only (what QSvgRenderer reads): explicit attributes, no CSS.
 
 Dataviz conventions as the app's native charts (app/desktop/widgets/charts.py): the validated series hues in fixed
-order - 2 m blue, LoRa orange, internet aqua (the colour follows the system, never the rank) - and a neutral ink for
-"the whole network"; 2 px lines, rounded data ends anchored to the baseline, 2 px surface gaps between stacked
-segments, a recessive hairline grid, one y axis, a legend for two or more series, text in text colours. Every mark
-carries a <title> for the hover of a web browser.
+order - 2 m blue, LoRa orange, internet aqua, 70 cm FM yellow (the colour follows the system, never the rank) - and a
+neutral ink for "the whole network"; 2 px lines, rounded data ends anchored to the baseline, 2 px surface gaps between
+stacked segments, a recessive hairline grid, one y axis, a legend for two or more series, text in text colours. Every
+mark carries a <title> for the hover of a web browser.
 """
 
 from __future__ import annotations
@@ -21,12 +22,21 @@ from typing import Any
 from app.services.aprs_journal import periods
 
 FONT = "Segoe UI"
-# The validated categorical slots of app/desktop/widgets/charts.py (dark, light): blue, orange, aqua.
-SERIES = {"2m": ("#3987e5", "#2a78d6"), "lora": ("#d95926", "#eb6834"), "net": ("#199e70", "#1baf7a")}
-SYSTEM_ORDER = ("2m", "lora", "net")
-NAMES = {"2m": "2 m", "lora": "LoRa 70 cm", "net": "internet (APRS-IS)"}
+# The validated categorical slots of app/desktop/widgets/charts.py (dark, light): blue, orange, aqua, yellow. 70 cm
+# FM (2026-12-29) takes the fourth slot and is drawn after the internet, so neighbours in a stacked bar or a legend
+# stay the validated adjacent pairs (blue-orange, orange-aqua, aqua-yellow).
+SERIES = {"2m": ("#3987e5", "#2a78d6"), "lora": ("#d95926", "#eb6834"), "net": ("#199e70", "#1baf7a"),
+          "uhf": ("#c98500", "#eda100")}
+SYSTEM_ORDER = ("2m", "lora", "net", "uhf")
+NAMES = {"2m": "2 m", "lora": "LoRa 70 cm", "net": "internet (APRS-IS)", "uhf": "70 cm FM"}
+SHORT_NAMES = {"2m": "2 m", "lora": "LoRa", "net": "internet", "uhf": "70 cm FM"}
 WEEKDAYS = ("pn", "wt", "śr", "cz", "pt", "so", "nd")
 WIDTH = 640
+# The traffic through the day (the user, 2026-12-05): grid lines every 250 and numbers every 500 at about 3000 frames
+# an hour, so the chart grew from 200 to 260 px (the user: at most 1/3 taller).
+HOURLY_HEIGHT = 260
+HOURLY_LINE_PX = 14  # grid lines no closer than this
+HOURLY_LABEL_PX = 13  # room above the highest column for its number
 
 
 # ------------------------------------------------------------------------------------------------ colours
@@ -103,6 +113,27 @@ def nice_ticks(maximum: float, count: int = 4) -> list[float]:
     return ticks
 
 
+def fine_ticks(maximum: float, height: float, *, min_gap: float = HOURLY_LINE_PX,
+               headroom: float = HOURLY_LABEL_PX) -> tuple[list[float], float]:
+    """Grid lines as dense as fit (no closer than min_gap px; steps 1, 2.5, 5 x 10^n, whole numbers) and the step of
+    the numbers (every other line); the top just above the maximum, with room for the maximum's own number. About
+    3000 frames an hour on 212 px: lines every 250, numbers every 500, the top 3500 (the user, 2026-12-05)."""
+    if maximum <= 0 or not math.isfinite(maximum):
+        return [0.0, 1.0], 1.0
+    raw_step = maximum / max(1, int(height // min_gap) - 1)  # one line spare for the headroom
+    magnitude = 10 ** math.floor(math.log10(raw_step))
+    step = magnitude
+    for factor in (1, 2.5, 5, 10):
+        step = factor * magnitude
+        if step >= raw_step:
+            break
+    step = max(step, 1.0)
+    top = math.ceil(maximum / step) * step
+    if (top - maximum) / top * height < headroom:
+        top += step
+    return [round(index * step, 10) for index in range(round(top / step) + 1)], step * 2
+
+
 def _column(x: float, y: float, width: float, height: float, color: str, radius: float = 4.0, title: str = "") -> str:
     """A column with a rounded top (the data end) standing square on the baseline."""
     radius = max(0.0, min(radius, width / 2, height))
@@ -113,14 +144,19 @@ def _column(x: float, y: float, width: float, height: float, color: str, radius:
     return f'<path d="{path}" fill="{color}">{hover}</path>'
 
 
-def _grid(th: dict[str, Any], left: float, right: float, top: float, height: float, ticks: list[float]) -> list[str]:
+def _grid(th: dict[str, Any], left: float, right: float, top: float, height: float, ticks: list[float],
+          label_step: float | None = None) -> list[str]:
+    """Hairline grid with numbers; label_step: numbers only on its multiples, the lines between them fainter."""
     body = []
     top_value = ticks[-1] or 1.0
     for tick in ticks:
         y = top + height - tick / top_value * height
-        body.append(f'<line x1="{left:.1f}" y1="{y:.1f}" x2="{right:.1f}" y2="{y:.1f}" stroke="{th["grid"]}" '
+        labelled = label_step is None or abs(tick / label_step - round(tick / label_step)) < 1e-6
+        color = th["grid"] if labelled else _mix(th["surface"], th["grid"], 0.7)
+        body.append(f'<line x1="{left:.1f}" y1="{y:.1f}" x2="{right:.1f}" y2="{y:.1f}" stroke="{color}" '
                     f'stroke-width="1"/>')
-        body.append(_text(left - 6, y + 4, _number(tick), th["muted"], size=10, anchor="end"))
+        if labelled:
+            body.append(_text(left - 6, y + 4, _number(tick), th["muted"], size=10, anchor="end"))
     return body
 
 
@@ -138,13 +174,15 @@ def _legend(th: dict[str, Any], x: float, y: float, systems: list[str], *, line:
 
 
 # ------------------------------------------------------------------------------------------------ charts
-def trend_svg(points: list[dict[str, Any]], th: dict[str, Any]) -> str:
-    """Stations a day on 2 m and on LoRa: two lines over the last days, the last values named at the line ends."""
-    width, height, left, right, top, bottom = WIDTH, 230, 44, 104, 34, 26
+def trend_svg(points: list[dict[str, Any]], th: dict[str, Any], width: int = WIDTH) -> str:
+    """Stations a day on 2 m, on LoRa and (counted since 2026-12-29) on 70 cm FM: a line each over the last days, the
+    last values named at the line ends. 70 cm FM has no value on the days before it was counted: its line starts later."""
+    height, left, right, top, bottom = 230, 44, 104, 34, 26
     plot_w, plot_h = width - left - right, height - top - bottom
     days = [periods.date_of(point["day"]) for point in points]
     span = max(1, (days[-1] - days[0]).days)
-    ticks = nice_ticks(max(max(int(p.get("2m", 0)), int(p.get("lora", 0))) for p in points))
+    systems = ["2m", "lora"] + (["uhf"] if any("uhf" in p for p in points) else [])
+    ticks = nice_ticks(max(int(p.get(system, 0)) for p in points for system in systems))
     top_value = ticks[-1] or 1.0
 
     def x_of(index: int) -> float:
@@ -159,33 +197,38 @@ def trend_svg(points: list[dict[str, Any]], th: dict[str, Any]) -> str:
         if index in (0, len(points) - 1) or index % step == 0 and len(points) - 1 - index >= step:
             body.append(_text(x_of(index), height - 8, days[index].strftime("%d.%m"), th["muted"], size=10,
                               anchor="middle"))
-    body += _legend(th, left, 14, ["2m", "lora"], line=True)
+    body += _legend(th, left, 14, systems, line=True)
     ends = []
-    for system in ("2m", "lora"):
-        coords = " ".join(f"{x_of(i):.1f},{y_of(int(p.get(system, 0))):.1f}" for i, p in enumerate(points))
-        body.append(f'<polyline points="{coords}" fill="none" stroke="{th[system]}" stroke-width="2" '
-                    f'stroke-linejoin="round" stroke-linecap="round"/>')
-        last = len(points) - 1
-        body.append(f'<circle cx="{x_of(last):.1f}" cy="{y_of(int(points[last].get(system, 0))):.1f}" r="4" '
+    for system in systems:
+        shown = [i for i, p in enumerate(points) if system in p]
+        if not shown:
+            continue
+        if len(shown) > 1:
+            coords = " ".join(f"{x_of(i):.1f},{y_of(int(points[i][system])):.1f}" for i in shown)
+            body.append(f'<polyline points="{coords}" fill="none" stroke="{th[system]}" stroke-width="2" '
+                        f'stroke-linejoin="round" stroke-linecap="round"/>')
+        last = shown[-1]
+        body.append(f'<circle cx="{x_of(last):.1f}" cy="{y_of(int(points[last][system])):.1f}" r="4" '
                     f'fill="{th[system]}" stroke="{th["surface"]}" stroke-width="2"/>')
-        ends.append([y_of(int(points[last].get(system, 0))), system, int(points[last].get(system, 0))])
-        for i, p in enumerate(points):
-            body.append(f'<circle cx="{x_of(i):.1f}" cy="{y_of(int(p.get(system, 0))):.1f}" r="7" fill="#000000" '
+        ends.append([y_of(int(points[last][system])), system, int(points[last][system])])
+        for i in shown:
+            body.append(f'<circle cx="{x_of(i):.1f}" cy="{y_of(int(points[i][system])):.1f}" r="7" fill="#000000" '
                         f'fill-opacity="0"><title>{_e(days[i].strftime("%d.%m"))}: {_e(NAMES[system])} '
-                        f'{int(p.get(system, 0))}</title></circle>')
+                        f'{int(points[i][system])}</title></circle>')
     ends.sort()
-    if len(ends) == 2 and ends[1][0] - ends[0][0] < 14:  # end labels must not sit on each other
-        middle = (ends[0][0] + ends[1][0]) / 2
-        ends[0][0], ends[1][0] = middle - 7, middle + 7
+    for _round in range(len(ends)):  # end labels must not sit on each other: at least 14 px apart
+        for index in range(1, len(ends)):
+            if ends[index][0] - ends[index - 1][0] < 14:
+                middle = (ends[index][0] + ends[index - 1][0]) / 2
+                ends[index - 1][0], ends[index][0] = middle - 7, middle + 7
     for y, system, value in ends:
-        name = "2 m" if system == "2m" else "LoRa"
-        body.append(_text(left + plot_w + 10, y + 4, f"{name} {value}", th["text"], size=11))
+        body.append(_text(left + plot_w + 10, y + 4, f"{SHORT_NAMES[system]} {value}", th["text"], size=11))
     return _svg(width, height, body)
 
 
-def share_svg(primary: dict[str, int], th: dict[str, Any]) -> str:
+def share_svg(primary: dict[str, int], th: dict[str, Any], width: int = WIDTH) -> str:
     """Where the stations transmit today, each counted once (its main system): one bar split into the systems."""
-    width, height, bar_y, bar_h, gap = WIDTH, 74, 4, 26, 2
+    bar_y, bar_h, gap = 4, 26, 2
     parts = [(system, int(primary.get(system) or 0)) for system in SYSTEM_ORDER if int(primary.get(system) or 0) > 0]
     total = sum(value for _system, value in parts) or 1
     usable = width - gap * (len(parts) - 1)
@@ -196,24 +239,28 @@ def share_svg(primary: dict[str, int], th: dict[str, Any]) -> str:
         body.append(f'<rect x="{x:.1f}" y="{bar_y}" width="{max(1.0, segment):.1f}" height="{bar_h}" rx="4" '
                     f'fill="{th[system]}"><title>{_e(NAMES[system])}: {value} ({share}%)</title></rect>')
         x += segment + gap
-    x = 0.0
+    x, row = 0.0, 0
     for system, value in parts:
         label = f"{NAMES[system]}: {value} ({round(100 * value / total)}%)"
-        body.append(f'<rect x="{x:.1f}" y="{bar_y + bar_h + 16:.1f}" width="10" height="10" rx="2" fill="{th[system]}"/>')
-        body.append(_text(x + 14, bar_y + bar_h + 25, label, th["text"], size=11))
-        x += 14 + 6.6 * len(label) + 20
-    return _svg(width, height, body)
+        needed = 14 + 6.6 * len(label)
+        if x > 0 and x + needed > width:  # four systems do not fit in one line of labels (2026-12-29)
+            x, row = 0.0, row + 1
+        y = bar_y + bar_h + 16 + 18 * row
+        body.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="10" height="10" rx="2" fill="{th[system]}"/>')
+        body.append(_text(x + 14, y + 9, label, th["text"], size=11))
+        x += needed + 20
+    return _svg(width, 74 + 18 * row, body)
 
 
-def hourly_svg(hourly: dict[str, Any], th: dict[str, Any]) -> str:
+def hourly_svg(hourly: dict[str, Any], th: dict[str, Any], width: int = WIDTH) -> str:
     """Frames of the whole network in each hour of the period (counted once, every system together)."""
-    width, height, left, right, top, bottom = WIDTH, 200, 44, 10, 22, 26
+    height, left, right, top, bottom = HOURLY_HEIGHT, 44, 10, 22, 26
     plot_w, plot_h = width - left - right, height - top - bottom
     labels, counts = list(hourly["labels"]), [int(v) for v in hourly["counts"]]
     shown = max(1, min(len(counts), int(hourly.get("until") or len(counts))))
-    ticks = nice_ticks(max(counts[:shown]) or 1)
+    ticks, label_step = fine_ticks(max(counts[:shown]) or 1, plot_h)
     top_value = ticks[-1] or 1.0
-    body = _grid(th, left, left + plot_w, top, plot_h, ticks)
+    body = _grid(th, left, left + plot_w, top, plot_h, ticks, label_step)
     slot = plot_w / len(counts)
     bar = max(3.0, slot - 2)
     peak = max(range(shown), key=lambda index: counts[index])
@@ -234,9 +281,9 @@ def hourly_svg(hourly: dict[str, Any], th: dict[str, Any]) -> str:
     return _svg(width, height, body)
 
 
-def month_days_svg(month: str, days: list[dict[str, Any]], th: dict[str, Any]) -> str:
+def month_days_svg(month: str, days: list[dict[str, Any]], th: dict[str, Any], width: int = WIDTH) -> str:
     """Stations day by day through the month, split into the systems (each station once, by its main system)."""
-    width, height, left, right, top, bottom = WIDTH, 220, 44, 10, 34, 26
+    height, left, right, top, bottom = 220, 44, 10, 34, 26
     plot_w, plot_h = width - left - right, height - top - bottom
     year, number = (int(part) for part in month.split("-"))
     length = calendar.monthrange(year, number)[1]
@@ -264,8 +311,7 @@ def month_days_svg(month: str, days: list[dict[str, Any]], th: dict[str, Any]) -
             [("ink", int(item.get("stations") or 0))]
         segments = [(system, value) for system, value in segments if value > 0]
         title = f"{day:02d}.{number:02d}: {total(item)} stacji" + (
-            " (" + ", ".join(f"{'2 m' if s == '2m' else 'LoRa' if s == 'lora' else 'internet'} {v}"
-                             for s, v in segments if s != "ink") + ")" if primary else "")
+            " (" + ", ".join(f"{SHORT_NAMES[s]} {v}" for s, v in segments if s != "ink") + ")" if primary else "")
         base = top + plot_h
         for index, (system, value) in enumerate(segments):
             h = value / top_value * plot_h
@@ -332,23 +378,24 @@ def calendar_svg(month: str, days: list[dict[str, Any]], th: dict[str, Any]) -> 
 
 
 # ------------------------------------------------------------------------------------------------ dispatch
-def chart_size(chart: dict[str, Any]) -> tuple[int, int]:
+def chart_size(chart: dict[str, Any], width: int = WIDTH) -> tuple[int, int]:
+    """The chart's size; width: the app's window draws the charts as wide as its text (the calendar keeps its own)."""
     kind = chart.get("id")
     if kind == "calendar":
         return calendar_size(str((chart.get("data") or {}).get("month")))
-    return WIDTH, {"trend": 230, "share": 74, "hourly": 200, "month_days": 220}.get(str(kind), 200)
+    return width, {"trend": 230, "share": 74, "hourly": HOURLY_HEIGHT, "month_days": 220}.get(str(kind), 200)
 
 
-def chart_svg(chart: dict[str, Any], th: dict[str, Any]) -> str:
+def chart_svg(chart: dict[str, Any], th: dict[str, Any], width: int = WIDTH) -> str:
     kind, data = chart.get("id"), chart.get("data")
     if kind == "trend":
-        return trend_svg(list(data), th)
+        return trend_svg(list(data), th, width)
     if kind == "share":
-        return share_svg(dict(data), th)
+        return share_svg(dict(data), th, width)
     if kind == "hourly":
-        return hourly_svg(dict(data), th)
+        return hourly_svg(dict(data), th, width)
     if kind == "month_days":
-        return month_days_svg(str(data["month"]), list(data["days"]), th)
+        return month_days_svg(str(data["month"]), list(data["days"]), th, width)
     if kind == "calendar":
         return calendar_svg(str(data["month"]), list(data["days"]), th)
     raise ValueError(f"unknown chart {kind!r}")

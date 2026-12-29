@@ -915,6 +915,85 @@ def test_traffic_monitor_opens_the_aprs_journal(gui: Gui) -> None:
         gui.pump(0.2)
 
 
+def test_journal_generates_a_pdf_of_the_shown_report(gui: Gui, monkeypatch, tmp_path) -> None:
+    # The user, 2026-12-02: "brakuje mi jeszcze Buttona Generuj pdf" - next to Kopiuj, the shown report as an A4 PDF
+    # (light, with the charts), a save dialog remembering the folder, the PDF opened after saving; the buttons narrower.
+    from PySide6.QtWidgets import QFileDialog
+
+    from app.desktop.widgets import aprs_journal, traffic_analyzer
+
+    page = gui.open("traffic")
+    dialog = aprs_journal.AprsJournalDialog(page, context=gui.window.context)
+    target = tmp_path / "raport.pdf"
+    asked: list[str] = []
+    opened: list[str] = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda _parent, _title, suggested, _filter: (
+        asked.append(suggested) or str(target.with_suffix("")), "Pliki PDF (*.pdf)"))
+    monkeypatch.setattr(traffic_analyzer, "open_document", opened.append)
+    try:
+        assert dialog.monthly_button.text() == "Pods. miesiąca" and dialog.preview_button.text() == "Widok teraz"
+        assert not dialog.pdf_button.isEnabled()  # nothing shown yet
+        dialog._preview()
+        for _ in range(100):
+            gui.pump(0.1)
+            if dialog.pdf_button.isEnabled():
+                break
+        assert dialog.pdf_button.isEnabled() and dialog.pdf_button.text() == "Generuj PDF"
+        dialog.pdf_button.click()
+        for _ in range(100):
+            gui.pump(0.1)
+            if opened:
+                break
+        assert asked and asked[0].endswith("-podglad.pdf") and "Dziennik-APRS-" in asked[0]
+        assert opened == [str(target)] and target.read_bytes().startswith(b"%PDF")
+        assert "PDF zapisany" in dialog.status.text()
+        assert gui.window.context.ui_value("journal/pdf_folder") == str(tmp_path)  # remembered for the next one
+    finally:
+        dialog.deleteLater()
+    # The writer alone: a report with a chart, light colours, more than nothing.
+    report = {"title": "Dziennik APRS · Śląsk", "subtitle": "Doba 01.12", "sections": [("Eter w liczbach", ["SP9ABC nadaje"])],
+              "charts": [{"id": "share", "title": "Udział", "data": {"2m": 5, "lora": 3, "net": 9}}],
+              "charts_after": "Eter w liczbach"}
+    result = aprs_journal.write_journal_pdf(str(tmp_path / "sam.pdf"), report)
+    assert result["pages"] == 1 and (tmp_path / "sam.pdf").stat().st_size > 5000  # the chart image is in it
+
+
+def test_journal_buttons_side_by_side_and_charts_as_wide_as_the_window(gui: Gui) -> None:
+    # The user, 2026-12-02: "zwęzić okno żeby buttony siedziały w takiej samej odległości", "buttony mają być zaraz
+    # obok siebie z jakimś malutkim marginesem", "wykresy mają być na całą szerokość okna".
+    from app.desktop.widgets import aprs_journal
+
+    page = gui.open("traffic")
+    dialog = aprs_journal.AprsJournalDialog(page, context=gui.window.context)
+    try:
+        dialog.show()
+        gui.pump(0.3)
+        row = [dialog.daily_button, dialog.monthly_button, dialog.preview_button, dialog.copy_button,
+               dialog.pdf_button, dialog.folder_button]
+        assert [b.geometry().left() - a.geometry().right() - 1 for a, b in zip(row, row[1:])] == [4] * 5
+        assert row[-1].geometry().right() + 1 + dialog.layout().contentsMargins().right() == dialog.width()
+        report = {"title": "Dziennik APRS · Śląsk", "subtitle": "Doba 01.12", "sections": [("Eter", ["SP9ABC nadaje"])],
+                  "charts": [{"id": "share", "title": "Udział", "data": {"2m": 5, "lora": 3, "net": 9}}],
+                  "charts_after": "Eter"}
+        dialog._display({"report": report, "text": "x", "kind": "daily", "key": "2026-12-01"})
+
+        def drawn() -> tuple[int, int]:
+            image = dialog.view.images["journal-chart:share"]
+            return round(image.width() / image.devicePixelRatio()), round(image.height() / image.devicePixelRatio())
+
+        first = drawn()
+        assert first[0] == aprs_journal.chart_width(dialog.view) and first[0] > 600  # as wide as the text
+        dialog.resize(dialog.width() + 200, dialog.height())
+        for _ in range(40):
+            gui.pump(0.05)
+            if drawn()[0] != first[0]:
+                break
+        assert drawn() == (aprs_journal.chart_width(dialog.view), first[1]) and drawn()[0] >= first[0] + 190  # wider
+        assert f"width='{drawn()[0]}'" in dialog.view.toHtml() or str(drawn()[0]) in dialog.view.toHtml()
+    finally:
+        dialog.deleteLater()
+
+
 def test_journal_icon_in_the_header_lights_up_until_read(gui: Gui, monkeypatch) -> None:
     """The user, 2026-11-26: the journal's book right of the callsign, left of "Send beacon"; yellow while a written
     report has not been opened, its normal colour again once the journal is opened."""
@@ -1616,3 +1695,69 @@ def test_clicking_every_button_raises_nothing(gui: Gui, monkeypatch: pytest.Monk
     gui.pump(0.5)
     assert total > 300
     assert desktop_errors() == []
+
+
+def test_journal_icon_follows_reads_written_by_another_program(gui: Gui, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-13: the WS panel marks the journal read in this settings file through its own QSettings - the icon goes
+    dark here as well (re-read every 10 s)."""
+    from PySide6.QtCore import QSettings
+
+    window, context = gui.window, gui.context
+    monkeypatch.setattr(window, "_latest_journal_reports", lambda: ("2026-12-13", "2026-11"))
+    context.set_ui_value("journal/read_daily", "2026-12-12")
+    context.set_ui_value("journal/read_monthly", "2026-11")
+    context.qsettings.sync()
+    window._refresh_journal_badge()
+    assert window.sidebar.journal_new
+    other = QSettings(context.qsettings.fileName(), QSettings.Format.IniFormat)
+    other.setValue("journal/read_daily", "2026-12-13")
+    other.sync()
+    window._sync_journal_badge()
+    assert not window.sidebar.journal_new
+    assert window._journal_timer.interval() == 3_000
+
+
+def test_journal_report_shown_in_an_open_window_counts_as_read(gui: Gui, monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-15, the user: a report read on the computer must go dark everywhere (the WS panel reads the settings
+    file). A report written while the journal window stays open: reached with the arrow, shown = read - an older one
+    shown does not count."""
+    from app.services.aprs_journal import service as journal_service
+    from app.desktop.widgets.aprs_journal import open_journal
+
+    window, context = gui.open("dashboard").window(), gui.context
+    keys = {"daily": ["2026-12-13"], "monthly": ["2026-11"]}
+    monkeypatch.setattr(journal_service, "report_keys", lambda kind: list(keys[kind]))
+    monkeypatch.setattr(window, "_latest_journal_reports", lambda: (keys["daily"][-1], keys["monthly"][-1]))
+    shown: list[str] = []
+
+    def report(kind: str, key: str):
+        shown.append(key)
+        return {"kind": kind, "key": key, "report": {}, "text": "", "html": "<p>raport</p>", "created_at": "2026-12-14T20:01:02+00:00"}
+
+    monkeypatch.setattr(journal_service, "report", report)
+    from app.desktop.widgets import aprs_journal
+
+    for old in list(aprs_journal._OPEN):  # a window left by an earlier test (its deletion still pending)
+        old.close()
+    gui.pump(0.3)
+    aprs_journal._OPEN.clear()
+    dialog = open_journal(window)
+    dialog.show_mode("daily")
+    try:
+        assert context.ui_value("journal/read_daily") == "2026-12-13"
+        keys["daily"].append("2026-12-14")  # 21:00 with the window open
+        window._on_journal_written("daily", "2026-12-14")
+        assert window.sidebar.journal_new
+        assert dialog.next_button.isEnabled()  # the new one reachable at once
+        dialog._step(-1)  # an older report shown: not read yet
+        assert context.ui_value("journal/read_daily") == "2026-12-13" and window.sidebar.journal_new
+        dialog._step(1)
+        dialog._step(1)  # the newest shown = read, in the file and on the icon
+        assert shown[-1] == "2026-12-14"
+        assert context.ui_value("journal/read_daily") == "2026-12-14" and not window.sidebar.journal_new
+        from PySide6.QtCore import QSettings
+
+        assert QSettings(context.qsettings.fileName(), QSettings.Format.IniFormat).value("journal/read_daily") == "2026-12-14"
+    finally:
+        dialog.close()
+        gui.pump(0.2)

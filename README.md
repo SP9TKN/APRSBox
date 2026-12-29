@@ -64,10 +64,12 @@ fictitious callsigns (<code>scripts/desktop_screenshots.py</code>).</sub></p>
   and — on the own station's card — the whole network we hear on RF. Idea after SP9DLM's gateway analysis map.
 - **APRS journal (Dziennik APRS)** — a daily report (at 21:00) and a monthly summary of the APRS network in Silesia,
   written in Polish from the station's own reception, APRS-IS and the weather stations: traffic per system (2 m,
-  LoRa, internet), the busiest iGates and digipeaters, records, the weather with on-air IMGW warnings and snow,
-  batteries judged by their nominal series, anomalies (teleports, corrupted frames, badly written coordinates,
-  gateways putting internet traffic on the air), devices and messages. Its own window with charts, a book icon in
-  the side panel that lights up until the report is read. Privacy rules are built in (no times or places of other
+  LoRa, 70 cm FM through the gateways listed in `data/dziennik/bramki-70cm.txt`, internet), the busiest iGates and
+  digipeaters, records, the weather with on-air IMGW warnings and snow, batteries judged by their nominal series,
+  anomalies (teleports, corrupted frames, badly written coordinates, gateways putting internet traffic on the air),
+  devices and messages, and a topic of the day that changes from day to day. Its own window with charts and a
+  "Generate PDF" button, a book icon in the side panel that lights up until the report is read (also when another
+  program sharing the settings file marked it read). Privacy rules are built in (no times or places of other
   stations' activity), callsigns can be hidden in `data/dziennik/pomijane-znaki.txt`. A local phrase model — no AI
   service, nothing leaves the PC.
 - **Traffic analyzer: PDF report and better maps** — "Generate PDF" (summary, map, table of routes, every frame of

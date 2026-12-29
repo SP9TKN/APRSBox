@@ -551,18 +551,19 @@ def test_topic_indoor_thermometer_and_battery_trend(monkeypatch: pytest.MonkeyPa
         report = writer.compose_daily(data, writer.Picker("topic"))
         title, lines = report["sections"][0]
         assert title in PHRASES["t_lead"] and len(lines) == 1 and "SR9SOL (digi)" in lines[0]
+        assert report["lead_kind"] == "battery"
         text = "\n".join(line for _title, section in report["sections"] for line in section)
         assert "zejdzie poniżej 11,8 V (mróz, odczyt może być zaniżony)" in text
         assert "SQ9IND (o " in text and "°C cieplej niż sąsiedzi, wilgotność 40% przy 90%)" in text
         # The other topics: a big change, LoRa ahead of 2 m, a calm day.
         up = writer._lead({"totals": {"stations": 130, "frames": 1000},
-                           "compare": {"yesterday": {"stations": 100, "frames": 990}}}, writer.Picker("up"))[0]
+                           "compare": {"yesterday": {"stations": 100, "frames": 990}}}, writer.Picker("up"))[0][0]
         assert "130 stacji" in up and "+30%" in up and "względem wczoraj" in up
         ahead = writer._lead({"totals": {"lora": {"stations": 41}, "2m": {"stations": 38}},
                               "compare": {"yesterday": {"lora": {"stations": 36}, "2m": {"stations": 51}}}},
-                             writer.Picker("ahead"))[0]
+                             writer.Picker("ahead"))[0][0]
         assert "41 : 38" in ahead
-        assert writer._lead({}, writer.Picker("calm"))[0] in {t.lstrip("~") for t in PHRASES["lead_calm"]}
+        assert writer._lead({}, writer.Picker("calm"))[0][0] in {t.lstrip("~") for t in PHRASES["lead_calm"]}
 
 
 def test_temperatures_and_gust_with_the_hour_of_the_reading() -> None:
@@ -834,6 +835,174 @@ def test_far_positions_and_sources_without_a_callsign_make_no_dx() -> None:
     assert "dx_2m" not in stats._metrics({"dx": {"2m": {"call": "REPEAT", "hearer": "SR9WXP", "km": 7465}}})
 
 
+def test_frame_passed_on_by_a_digipeater_that_does_not_sign_is_no_direct_reception() -> None:
+    """The user, 2026-12-28 ("zrób poprawkę"): SR5NWR sends SP3-2, SP9XDG's receive page showed it once as "RF" with
+    SP3-1 - a digipeater passed it on without signing; that would have been a false 334 km direct reception. A frame
+    nobody signed whose hop count is lower than the station sends is no direct reception: on the own radio, at an
+    iGate and on the receive page. A used alias nobody signed (SP3*) on the receive page is none either."""
+    from app.services.aprs_journal import collector, periods, stats
+
+    # Only the regional aliases count (WIDE/TRACE digipeaters sign), and only the next one a digipeater would take.
+    assert collector.hop_counts(["SP3-2", "WIDE1*", "SR9NFB-1", "WIDE2-1", "SP2-1"]) == {"SP3": 2, "SP2": 1}
+    assert collector.split_path("SR9NFB*,SP3-1")["rf"] == ["SR9NFB*", "SP3-1"]
+    assert collector.first_hop(["SP3-1"]) == ("SP3", 1) and collector.first_hop(["SR9NFB*", "SP3-1"]) == ("SP3", 1)
+    assert collector.first_hop(["WIDE1-1", "SP3-1"]) is None and collector.first_hop(["WIDE2-1"]) is None
+    memory: dict = {}
+    assert collector.learn_path(memory, {"SP3": 2}, "2026-12-27") and memory == {"SP3": {"2": "2026-12-27"}}
+    assert collector.hidden_hop(memory, ("SP3", 1), "2026-12-28")
+    assert not collector.hidden_hop(memory, ("SP3", 2), "2026-12-28")
+    assert not collector.hidden_hop(memory, ("SP2", 1), "2026-12-28")  # another alias: nothing known about it
+    later = periods.shift("2026-12-27", collector.PATH_KEEP_DAYS + 1)
+    assert not collector.hidden_hop(memory, ("SP3", 1), later)  # a count not seen for that long is forgotten
+
+    def remote(moment: float, call: str, wide: str) -> None:
+        heard = datetime.fromtimestamp(moment, tz=timezone.utc).replace(microsecond=0).isoformat()
+        execute("INSERT INTO remote_heard(receiver, channel, heard_at, call, via, wide, device, created_at) "
+                "VALUES ('SP9XDG', 'wx', ?, ?, 'RF', ?, 'TNC-X', ?)", (heard, call, wide, heard))
+
+    def links(call: str) -> dict:
+        return {(row["hearer"], row["kind"]): (row["seen"], row["direct"]) for row in
+                fetch_all("SELECT hearer, kind, seen, direct FROM journal_link_period WHERE call = ?", (call,))}
+
+    with journal_db():
+        key = periods.last_closed_key(datetime.now().timestamp())
+        start, _end = periods.bounds(key)
+        t0 = start + 3600
+        frame(t0, f"{OWN}>APBOX0,WIDE2-1:={pos(50.3100, 18.9500)}&Own", direction="tx")
+        frame(t0 + 10, f"SP9XDG>APRS,TCPIP*,qAC,T2POL:!{pos(50.31, 18.83)}#DLM", kind="aprsis")
+        frame(t0 + 20, f"SR9IGT>APRX29,TCPIP*,qAC,T2POL:!{pos(50.20, 19.00)}&iGate", kind="aprsis")
+        far = pos(52.8827, 21.4027)
+        frame(t0 + 60, f"SQ5FAR>APNX03,SP3-2:!{far}#Digi untouched")  # straight to the own radio
+        frame(t0 + 400, f"SQ5FAR>APNX03,SP3-1:!{far}#Digi passed on unsigned")  # one hop nobody signed
+        frame(t0 + 700, f"SQ5FAR>APNX03,SP3-1,qAR,SR9IGT:!{far}#Digi at an iGate", kind="aprsis")
+        remote(t0 + 900, "SQ5FAR", "SP3-1")  # SP9XDG: "RF", one hop nobody signed
+        remote(t0 + 960, "SQ5OTH", "SP3*")  # SP9XDG: "RF", a used alias nobody signed
+        remote(t0 + 1020, "SQ5NEW", "SP3-1")  # SP9XDG: "RF", nothing known about it - direct
+        # SP9INZ-10 sends WIDE1-1,WIDE2-2 and WIDE1-1,WIDE2-1 in turn: both heard directly (2026-12-28).
+        frame(t0 + 1100, f"SQ9ALT-10>APLRG1,WIDE1-1,WIDE2-2:!{pos(50.40, 18.90)}#Alt 1")
+        frame(t0 + 1200, f"SQ9ALT-10>APLRG1,WIDE1-1,WIDE2-1:!{pos(50.40, 18.90)}#Alt 2")
+        remote(t0 + 1300, "SQ9ALT-10", "WIDE1-1, WIDE2-1")
+        _collect()
+        assert links("SQ5FAR") == {(OWN, "rxd"): (1, 1), ("SR9IGT", "igate"): (1, 0)}
+        assert links("SQ5OTH") == {} and links("SQ5NEW") == {("SP9XDG", "rxd"): (1, 1)}
+        assert links("SQ9ALT-10") == {(OWN, "rxd"): (2, 2), ("SP9XDG", "rxd"): (1, 1)}
+        assert fetch_one("SELECT 1 FROM journal_station_path WHERE call = 'SQ9ALT-10'") is None  # WIDE: nothing kept
+        stored = fetch_one("SELECT data_json FROM journal_station_path WHERE call = 'SQ5FAR'")
+        assert json.loads(stored["data_json"])["SP3"]["2"] == key
+        data = stats.daily(key)
+        assert data["dx"]["2m"]["call"] == "SQ5FAR" and data["dx"]["2m"]["hearer"] == OWN
+
+
+def test_70_cm_fm_gateway_is_a_system_and_its_2_m_copies_do_not_count_on_2_m() -> None:
+    """SQ9KFZ, 2026-12-29: their 70 cm gateway SR9KFZ-2 (432,500 MHz FM) in the statistics; the user: "dodaj 70 cm i
+    zrob tak zeby nie podbijały 2m". Stations a gateway of bramki-70cm.txt put into the network are on 70 cm FM; what
+    the gateway's 2 m digipeater (SR9KFZ) sends of them on 2 m counts no 2 m transmission - on the own radio, at a 2 m
+    iGate and on the receive page. A station on both bands keeps 2 m; a 2 m station that SR9KFZ only digipeats too."""
+    from app.services.aprs_journal import charts, periods, stats, uhf, writer
+
+    with journal_db():
+        assert uhf.load() == uhf.Gateways(frozenset({"SR9KFZ-2"}), frozenset({"SR9KFZ"}),
+                                          frozenset({"SP9WPN-11", "SP9ARL", "SP9SKP-10"}))  # the file, created
+        assert uhf.file_path().read_text(encoding="utf-8").startswith("# Bramki APRS na 70 cm")
+        key = periods.last_closed_key(datetime.now().timestamp())
+        start, _end = periods.bounds(key)
+        t0 = start + 3600
+        frame(t0, f"{OWN}>APBOX0,WIDE2-1:={pos(50.3100, 18.9500)}&Own", direction="tx")
+        frame(t0 + 10, f"SR9IGT>APRX29,TCPIP*,qAC,T2POL:!{pos(50.20, 19.00)}&iGate", kind="aprsis")
+        frame(t0 + 20, f"SR9KFZ-2>APVP01,TCPIP*,qAS,SR9KFZ:!{pos(50.33, 19.05)}#VP-Digi UHF", kind="aprsis")
+        frame(t0 + 30, f"SR9KFZ>APVP01,WIDE2-1:!{pos(50.33, 19.05)}#VP-Digi VHF")
+        uhf_pos, both_pos, two_pos = pos(50.30, 18.95), pos(50.25, 18.85), pos(50.35, 18.80)
+        for step in range(3):
+            moment = t0 + 600 + step * 600
+            frame(moment, f"SQ9UHF-9>APLRT1,WIDE1-1,qAR,SR9KFZ-2:!{uhf_pos}>70 cm", kind="aprsis")
+            frame(moment + 2, f"SQ9UHF-9>APLRT1,SR9KFZ*,WIDE1*,WIDE2-1:!{uhf_pos}>70 cm")  # sent on 2 m by SR9KFZ
+        frame(t0 + 610, f"SQ9UHF-9>APLRT1,SR9KFZ*,WIDE1*,qAR,SR9IGT:!{uhf_pos}>70 cm", kind="aprsis")
+        heard = datetime.fromtimestamp(t0 + 620, tz=timezone.utc).replace(microsecond=0).isoformat()
+        execute("INSERT INTO remote_heard(receiver, channel, heard_at, call, via, wide, device, created_at) "
+                "VALUES ('SP9XDG', 'wx', ?, 'SQ9UHF-9', 'SR9KFZ', 'WIDE1*, WIDE2-1', '', ?)", (heard, heard))
+        for step in range(2):
+            moment = t0 + 3000 + step * 600
+            frame(moment, f"SQ9BOTH-9>APLRT1,WIDE1-1,qAR,SR9KFZ-2:!{both_pos}>both", kind="aprsis")
+            frame(moment + 2, f"SQ9BOTH-9>APLRT1,SR9KFZ*,WIDE1*,WIDE2-1:!{both_pos}>both")
+            frame(moment + 300, f"SQ9BOTH-9>APLRT1,SP9XDG*,WIDE2-1:!{both_pos}>both on 2 m")  # its own 2 m radio
+            frame(moment + 400, f"SQ9TWO>APRS,SR9KFZ*,WIDE2-1:!{two_pos}#2 m only")  # SR9KFZ digipeats a 2 m one
+        _collect()
+        period = stats.Period(key)
+        assert period.systems["SQ9UHF-9"] == {"uhf"} and period.primary["SQ9UHF-9"] == "uhf"
+        assert period.systems["SR9KFZ-2"] == {"uhf"} and period.systems["SR9KFZ"] == {"2m"}
+        assert period.systems["SQ9BOTH-9"] == {"2m", "uhf"}
+        assert period.systems["SQ9TWO"] == {"2m"}
+        data = stats.daily(key)
+        totals = data["totals"]
+        assert totals["uhf"]["stations"] == 3 and totals["primary"]["uhf"] >= 2
+        assert data["trend"] == [] or "uhf" in data["trend"][-1]
+        picker = writer.Picker("uhf")
+        text = "\n".join(writer._traffic(data, picker))
+        assert "70 cm FM" in text and "3 stacje" in text
+        assert writer.SYSTEM_NAMES["uhf"][0] == "70 cm FM (432,500)" and not writer.COORD_RE.search("70 cm FM (432,500)")
+        report = writer.compose_daily(data, writer.Picker("uhf2"))
+        assert "70 cm FM" in json.dumps(report, ensure_ascii=False)
+        assert writer._multi_parts({"2m+uhf": 1, "2m+lora": 2, "2m+lora+net": 1}) == \
+            "2 m + LoRa: 2, 2 m + 70 cm FM: 1, 2 m + LoRa + internet: 1"
+        # The charts: 70 cm FM is drawn only from the day it was counted; four labels wrap to a second line.
+        th = charts.theme(True)
+        svg = charts.trend_svg([{"day": periods.shift(key, -2), "2m": 40, "lora": 30},
+                                {"day": periods.shift(key, -1), "2m": 41, "lora": 31},
+                                {"day": key, "2m": 38, "lora": 32, "uhf": 12}], th)
+        assert "70 cm FM 12" in svg and svg.count("<polyline") == 2
+        share = charts.share_svg({"2m": 150, "lora": 70, "uhf": 20, "net": 10}, th)
+        assert 'height="74"' in share and "70 cm FM: 20 (8%)" in share
+        share = charts.share_svg({"2m": 1500, "lora": 700, "uhf": 200, "net": 100}, th)
+        assert 'height="92"' in share and "70 cm FM: 200 (8%)" in share
+
+
+def test_mixed_70_cm_gateways_count_on_70_cm_only_for_a_station_on_70_cm_alone() -> None:
+    """The user, 2026-12-29 ("tak, to będzie chyba najbardziej rzeczywiste odniesienie?"): SQ9ONP is on 70 cm alone -
+    never heard on 2 m in 82 days, heard by SR9KFZ-2 - yet SP9ARL, SP9SKP-10 and SP9WPN-11,
+    gateways with 70 cm and 2 m under one callsign, made it a 2 m station. A station a 70 cm gateway heard in the last
+    30 days that no other ear heard directly is on 70 cm alone: the mixed gateways' frames count on 70 cm FM for it,
+    also on a day the 70 cm gateway did not hear it. A station also heard directly elsewhere keeps them on 2 m."""
+    from app.services.aprs_journal import periods, stats, uhf
+
+    listed = uhf.parse(["SR9KFZ-2 SR9KFZ", "mieszana SP9ARL sp9wpn-11  # two in one line", "Mixed SP9SKP-10", "# x"])
+    assert listed == uhf.Gateways(frozenset({"SR9KFZ-2"}), frozenset({"SR9KFZ"}),
+                                  frozenset({"SP9ARL", "SP9WPN-11", "SP9SKP-10"}))
+    with journal_db():
+        key = periods.last_closed_key(datetime.now().timestamp())
+        start, _end = periods.bounds(key)
+        before, long_ago = periods.shift(key, -3), periods.shift(key, -(stats.UHF_MEMORY_DAYS + 2))
+
+        def link(period: str, hearer: str, call: str) -> None:
+            execute("INSERT INTO journal_link_period(period_key, hearer, kind, call, seen, direct) "
+                    "VALUES (?, ?, 'igate', ?, 3, 3)", (period, hearer, call))
+
+        link(before, "SR9KFZ-2", "SQ9ONE")  # on 70 cm alone: only the 70 cm gateway and a mixed one heard it
+        link(before, "SP9ARL", "SQ9ONE")
+        link(before, "SR9KFZ-2", "SQ9DUO")  # also elsewhere: SR9IGT heard it directly
+        link(before, "SR9IGT", "SQ9DUO")
+        link(long_ago, "SR9KFZ-2", "SQ9OLD")  # the 70 cm gateway heard it too long ago
+        t0 = start + 3600
+        frame(t0, f"{OWN}>APBOX0,WIDE2-1:={pos(50.3100, 18.9500)}&Own", direction="tx")
+        frame(t0 + 10, f"SP9ARL>APRS,TCPIP*,qAC,T2POL:!{pos(50.43, 18.84)}&SDR", kind="aprsis")
+        frame(t0 + 20, f"SR9IGT>APRX29,TCPIP*,qAC,T2POL:!{pos(50.20, 19.00)}&iGate", kind="aprsis")
+        for step in range(3):  # today the 70 cm gateway heard none of them, only the mixed SP9ARL
+            moment = t0 + 600 + step * 600
+            frame(moment, f"SQ9ONE>APY400,WIDE1-1,qAR,SP9ARL:!{pos(50.28, 18.95)}-home", kind="aprsis")
+            frame(moment + 5, f"SQ9DUO>APY400,WIDE1-1,qAR,SP9ARL:!{pos(50.30, 18.75)}-home", kind="aprsis")
+            frame(moment + 10, f"SQ9OLD>APY400,WIDE1-1,qAR,SP9ARL:!{pos(50.32, 18.72)}-home", kind="aprsis")
+            frame(moment + 15, f"SQ9TWO>APRS,WIDE1-1,qAR,SP9ARL:!{pos(50.35, 18.80)}#2 m", kind="aprsis")
+        _collect()
+        period = stats.Period(key)
+        assert period.uhf_only == {"SQ9ONE"}
+        assert period.systems["SQ9ONE"] == {"uhf"} and period.primary["SQ9ONE"] == "uhf"
+        assert period.systems["SQ9DUO"] == {"2m"} and period.systems["SQ9OLD"] == {"2m"}
+        assert period.systems["SQ9TWO"] == {"2m"}
+        data = stats.daily(key)
+        assert data["totals"]["uhf"]["stations"] == 1
+        assert data["dx"]["uhf"]["call"] == "SQ9ONE" and data["dx"]["uhf"]["hearer"] == "SP9ARL"
+        assert data["dx"]["2m"]["call"] != "SQ9ONE"
+
+
 def test_gateways_putting_internet_frames_on_the_air() -> None:
     """The user, 2026-11-28: "w dzienniku APRS uwzględnij stacje które nadają ramki is to rf". Every gateway heard by
     our radios: messages in the third-party format under Korespondencja (one transmission once, not per digi copy),
@@ -943,7 +1112,7 @@ def test_snow_on_the_air_gauges_frozen_anemometers_and_solars() -> None:
         assert [item["call"] for item in snow["solar"]] == ["SP9SOL-1"]
         assert "SP9CAR-9" not in data["anomalies"]["fixed_moving"]
         picker = writer.Picker("snow")
-        lead = writer._lead(data, picker)[0]
+        lead = writer._lead(data, picker)[0][0]
         assert "śnieg" in lead.lower() and "IMGW" in lead
         lines = writer._weather(data, writer.Picker("snow"))
         text = "\n".join(lines)
@@ -985,6 +1154,164 @@ def test_other_warnings_on_the_air_and_single_wind_spikes() -> None:
         text = "\n".join(lines)
         assert "„IMGW st.1: Silny mroz do 30.11 08:00”" in text and "SP9DLK-13 przez SP9XDG-2" in text
         assert "2 razy" in text and all(writer.privacy_problem(item) is None for item in lines)
+
+
+def test_topic_changes() -> None:
+    """The user, 2026-12-01: "Temat dnia niech się zmienia, znów jest taki sam" (wind four days of five) - a kind used
+    in one of the last 2 reports gives way to the next topic (a record, snow and a serious IMGW warning always win)."""
+    from app.services.aprs_journal import writer
+
+    windy = {"weather": {"gust": {"call": "SR9GOR", "ms": 17.0}, "cold": {"call": "SR9ZIM", "t": -14.4},
+                         "warnings": [{"text": "IMGW st.1: Silny mroz do 02.12 09:00", "n": 9}],
+                         "avg": {"t": -5.6, "stations": 30}},
+             "avg_prev": -0.2, "dx": {"2m": {"call": "OK0DAL-1", "hearer": "SR9WXM", "km": 170}},
+             "km": {"top": [{"call": "SQ9JAZ", "km": 230}], "total": 900, "stations": 20},
+             "talk": {"talkers": [{"call": "SR9GAD", "frames": 3228}], "too_much": []}}
+    picks: list[str] = []
+    for day in range(6):  # day after day: the last 2 topics (newest first) block their kinds
+        lines, kind = writer._lead({**windy, "lead_recent": [{"kind": k, "text": ""} for k in picks[::-1][:2]]},
+                                   writer.Picker(f"rot-{day}"))
+        picks.append(kind)
+    assert picks == ["wind", "frost", "imgw", "wind", "frost", "imgw"]  # never the same twice in 3 days
+    # Without the weather topics the others take their turn: temperature, DX, the route, the talker.
+    calm = {**windy, "weather": {"avg": {"t": -5.6}}}
+    picks = []
+    for day in range(4):
+        _lines, kind = writer._lead({**calm, "lead_recent": [{"kind": k} for k in picks[::-1][:2]]},
+                                    writer.Picker(f"calm-{day}"))
+        picks.append(kind)
+    assert picks == ["temp", "dx", "route", "temp"]
+    _lines, kind = writer._lead({**calm, "lead_recent": [{"kind": "temp"}, {"kind": "dx"}], "km": {}},
+                                writer.Picker("talk"))
+    assert kind == "talker"
+    # Every topic writes its own values (a later candidate's data never leaks into an earlier one - live 2026-12-01).
+    busy = {**windy, "battery": {"trend": [{"call": "SR9SOL", "role": "digi", "first": 12.6, "last": 12.0, "days": 7}]},
+            "anomalies": {"corrupted": [{"via": "SR9IGT", "frames": 5}]},
+            "talk": {"talkers": [{"call": "SR9GAD", "frames": 3228}],
+                     "too_much": [{"call": "SR9REP", "frames": 900, "repeats": 235}]}}
+    lines, kind = writer._lead({**busy, "lead_recent": []}, writer.Picker("busy"))
+    assert kind == "battery" and "SR9SOL (digi)" in lines[0] and "12,6" in lines[0]
+    lines, kind = writer._lead({**busy, "lead_recent": [{"kind": "battery"}, {"kind": "corrupt"}],
+                                "weather": {}, "dx": {}, "km": {}}, writer.Picker("rep"))
+    assert kind == "talker" and "SR9REP" in lines[0] and "235" in lines[0]
+    # Older reports have no kind: recognised by their phrase ("Wichura w sieci: ..." is wind).
+    assert writer.lead_kind_of("Wichura w sieci: 16,5 m/s (59 km/h) o 19:48 u SQ9CIE-4") == "wind"
+    lines, kind = writer._lead({**windy, "lead_recent": [{"kind": "", "text": "Wieje! Poryw 17,9 m/s u SR9WXZ"}]},
+                               writer.Picker("old"))
+    assert kind == "frost" and "SR9ZIM" in lines[0]
+    serious = {**windy, "weather": {**windy["weather"], "warnings": [{"text": "IMGW st.2: Silny wiatr do 03.12 06:00"}]}}
+    lines, kind = writer._lead({**serious, "lead_recent": [{"kind": "imgw"}, {"kind": "imgw"}]}, writer.Picker("st2"))
+    assert kind == "imgw" and "st.2" in lines[0]  # a serious warning is never skipped
+    temp_lines, kind = writer._lead({**windy, "lead_recent": [{"kind": "wind"}, {"kind": "frost"}],
+                                     "weather": {**windy["weather"], "warnings": []}}, writer.Picker("t"))
+    assert kind == "temp" and "5,4°C" in temp_lines[0] and "−5,6°C" in temp_lines[0]
+
+
+def test_hourly_chart_lines_every_250_numbers_every_500() -> None:
+    """The user, 2026-12-05: "Ruch w ciągu doby" finer - lines every 250, numbers every 500, the chart at most 1/3
+    taller. The other charts keep their grid."""
+    from app.services.aprs_journal import charts
+
+    ticks, label_step = charts.fine_ticks(3069, 212)
+    assert ticks[1] == 250 and label_step == 500 and ticks[-1] == 3500
+    counts = [2500] * 11 + [3069] + [2900] * 12
+    svg = charts.hourly_svg({"labels": [f"{(21 + i) % 24:02d}" for i in range(24)], "counts": counts},
+                            charts.theme(True))
+    assert svg.count("<line") == 15  # 0, 250 ... 3500
+    assert ">500<" in svg and ">3500<" in svg and ">250<" not in svg and ">4000<" not in svg
+    assert charts.chart_size({"id": "hourly"}) == (charts.WIDTH, 260) and 260 <= 200 * 4 / 3
+    assert charts.nice_ticks(3069) == [0, 1000, 2000, 3000, 4000]  # trend and month charts unchanged
+
+
+def test_topic_record_counts_as_its_subject_and_wind_needs_several_stations() -> None:
+    """The user, 2026-12-04: "znowu tematem dnia jest wiatr?" - 02.12 a gust record, 03.12 wind again, both from one
+    mountain station (SR9SMR: wind there all the time). A record counts as its subject in the rotation, and wind is the
+    topic only when 3 stations or more had gusts of 15 m/s."""
+    from app.services.aprs_journal import writer
+
+    weather = {"gust": {"call": "SR9GOR", "ms": 16.1}, "windy": ["SR9GOR"], "cold": {"call": "SR9ZIM", "t": -12.8}}
+    # One windy station: no wind topic - the frost takes it.
+    lines, kind = writer._lead({"weather": weather, "lead_recent": []}, writer.Picker("one"))
+    assert kind == "frost" and "SR9ZIM" in lines[0]
+    # Three of them: wind it is.
+    lines, kind = writer._lead({"weather": {**weather, "windy": ["SR9GOR", "SR9WXA", "SR9WXB"]}, "lead_recent": []},
+                               writer.Picker("three"))
+    assert kind == "wind" and "SR9GOR" in lines[0]
+    # A gust record always wins, written as the record, and counts as wind for the next days.
+    record = {"weather": {**weather, "gust": {"call": "SR9GOR", "ms": 24.6}},
+              "records": [{"what": "gust", "value": 24.6, "previous": 20.1}], "lead_recent": []}
+    lines, kind = writer._lead(record, writer.Picker("rec"))
+    assert kind == "wind" and "najsilniejszy poryw" in lines[0] and "24,6" in lines[0]  # the record's phrase
+    windy_day = {"weather": {**weather, "windy": ["SR9GOR", "SR9WXA", "SR9WXB"]}}
+    _lines, kind = writer._lead({**windy_day, "lead_recent": [{"kind": "wind"}]}, writer.Picker("after"))
+    assert kind == "frost"
+    # An older report stored the record as "record": its text says what about.
+    text = "Rekord dziennika! najsilniejszy poryw: 24,6 m/s (89 km/h) o 12:15 (dotąd 20,1 m/s (72 km/h))"
+    assert writer.record_kind_of(text) == "wind"
+    _lines, kind = writer._lead({**windy_day, "lead_recent": [{"kind": "record", "text": text}]}, writer.Picker("old"))
+    assert kind == "frost"
+
+
+def test_sun_heated_sensor_is_no_warmest_station() -> None:
+    """The user, 2026-12-01 (SP9UVG-13 "najcieplej 13,9°C" at 10:32 while the stations around had -2°C): readings 8°C
+    or more above the median of the stations within 40 km don't count (warmest, mean); a station with such readings
+    is no warmest station that day; an anomaly line names it - "in the sun" for daytime readings only. A thermometer
+    warm all day long stays the indoor rule's."""
+    from app.services.aprs_journal import periods, stats, writer
+
+    with journal_db():
+        key = periods.last_closed_key(datetime.now().timestamp())
+        start, _end = periods.bounds(key)
+        t0 = start + 1800
+        calls = ["SQ9WXA", "SQ9WXB", "SQ9WXC", "SQ9WXD", "SQ9SUN", "SQ9DOM", "SQ9RAZ"]
+        for index, call in enumerate(calls):
+            frame(t0, f"{call}>APRS,qAR,SR9IGT:!{pos(50.20 + index * 0.01, 19.00)}_WX", kind="aprsis")
+        noon = datetime.fromtimestamp(start).replace(hour=0, minute=0, second=0).timestamp() + 86400 + 11 * 3600
+        for hour in range(20):  # 20 hours of the period, every 30 minutes
+            for half in (0, 1800):
+                moment = start + 3600 + hour * 3600 + half
+                local = datetime.fromtimestamp(moment).hour
+                observed = datetime.fromtimestamp(moment, tz=timezone.utc).replace(microsecond=0).isoformat()
+                for call in calls[:4]:
+                    temp = -5.0
+                    if call == "SQ9DOM":
+                        temp = 21.0
+                    execute("INSERT INTO weather_observations(station_key, observed_at, minute, source_kind, "
+                            "temperature_c) VALUES (?, ?, ?, 'aprsis', ?)", (call, observed, observed[:16], temp))
+                sun = 9.0 if 10 <= local < 13 else -6.0  # in the sun at noon, a bit colder at night
+                execute("INSERT INTO weather_observations(station_key, observed_at, minute, source_kind, temperature_c) "
+                        "VALUES ('SQ9SUN', ?, ?, 'aprsis', ?)", (observed, observed[:16], sun))
+                execute("INSERT INTO weather_observations(station_key, observed_at, minute, source_kind, temperature_c) "
+                        "VALUES ('SQ9DOM', ?, ?, 'aprsis', 21.5)", (observed, observed[:16]))
+        # One reading only, far warmer than around, after the day hours (17:15, the others still reading).
+        evening = datetime.fromtimestamp(noon + 6 * 3600 + 900, tz=timezone.utc).isoformat()
+        execute("INSERT INTO weather_observations(station_key, observed_at, minute, source_kind, temperature_c) "
+                "VALUES ('SQ9RAZ', ?, ?, 'aprsis', 16.7)", (evening, evening[:16]))
+        _collect()
+        weather = stats.daily(key)["weather"]
+        assert weather["hot"]["call"] not in ("SQ9SUN", "SQ9DOM", "SQ9RAZ") and weather["hot"]["t"] == -5.0
+        sunny = {item["call"]: item for item in weather["sunny"]}
+        assert set(sunny) == {"SQ9SUN", "SQ9RAZ"} and sunny["SQ9SUN"]["sun"] and not sunny["SQ9RAZ"]["sun"]
+        assert sunny["SQ9SUN"]["excess"] == 14.0
+        assert "SQ9DOM" in [item["call"] for item in weather["indoor"]]  # warm all day: the indoor rule
+        assert weather["avg"]["t"] < -4.9  # the hot noon readings are out of the mean
+        lines = writer._anomalies({"weather": weather, "anomalies": {}}, writer.Picker("sun"))
+        text = "\n".join(lines)
+        assert "SQ9SUN (do 14,0°C cieplej niż sąsiedzi)" in text and "w słońcu: SQ9SUN" in text.replace("Termometr w słońcu", "w słońcu")
+        assert "SQ9RAZ (do 21,7°C cieplej niż sąsiedzi)" in text and "słońcu: SQ9RAZ" not in text
+
+
+def test_section_headings_white_bold_bigger_links_blue() -> None:
+    """The user, 2026-12-02: "nagłówki zrób białe pogrubione większą czcionką, tylko linki mają być niebieskie"."""
+    from app.services.aprs_journal import writer
+
+    report = {"title": "Dziennik APRS · Śląsk", "subtitle": "x", "sections": [("Eter w liczbach", ["SP9ABC nadaje"])]}
+    dark = writer.render_html(report, page=False, dark=True, accent="#58a6ff", links=True)
+    assert "<h3 style='color:#ffffff;font-weight:700;font-size:1.15em;" in dark
+    assert "color:#58a6ff;text-decoration:none'>SP9ABC</a>" in dark and dark.count("#58a6ff") == 1  # the link only
+    light = writer.render_html(report, page=False, dark=False, ink="#171717", links=writer.APRS_FI_LINK)
+    assert "<h3 style='color:#171717;font-weight:700;" in light
+    assert "font-size:11.5pt" in writer.render_html(report, page=False, dark=True, heading_size="11.5pt")
 
 
 def test_implausible_gusts_and_a_broken_first_frame_of_the_day() -> None:

@@ -99,7 +99,11 @@ def connect() -> sqlite3.Connection:
         connection = sqlite3.connect(settings.database_path)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
+    # journal_mode answers with a row and counts as a WRITING statement for SQLite: while its cursor
+    # is alive and not read to the end, COMMIT and SAVEPOINT on this connection fail with "SQL
+    # statements in progress". The cursor normally dies at once, but anything that holds it for a
+    # moment (memtrace's gc.get_objects()) kept it open - so read the row here (2026-12-11).
+    connection.execute("PRAGMA journal_mode = WAL").fetchone()
     connection.execute("PRAGMA synchronous = NORMAL")
     connection.execute("PRAGMA temp_store = MEMORY")
     connection.execute("PRAGMA busy_timeout = 5000")
@@ -702,6 +706,12 @@ CREATE TABLE IF NOT EXISTS journal_period_meta (
 );
 
 CREATE TABLE IF NOT EXISTS journal_telemetry_def (
+    call TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS journal_station_path (
     call TEXT PRIMARY KEY,
     data_json TEXT NOT NULL DEFAULT '{}',
     updated_at TEXT NOT NULL
